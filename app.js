@@ -135,7 +135,6 @@ function route() {
   if (page === 'r') return viewRecipe(id);
   if (page === 'edit') return viewEdit(id);
   if (page === 'new') return viewEdit(null, id);
-  if (page === 'tree') return viewTree();
   if (page === 'settings') return viewSettings();
   return viewHome();
 }
@@ -188,104 +187,56 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && location.hash.startsWith('#/r/')) keepAwake(true);
 });
 
-/* ---------- Home ---------- */
-const ui = { q: '', cat: 'all' };   // cat: 'all' | id of a quick-access folder being shown
-
-/* Choose which folders appear as quick-access tiles on the home screen */
-function pickPinned() {
-  return new Promise(resolve => {
-    const d = document.createElement('dialog');
-    d.className = 'emoji-dlg pin-dlg';
-    const list = depthFirst();
-    d.innerHTML = `<div class="emoji-inner"><h3>גישה מהירה</h3>
-      <p class="muted center">סמני תיקיות שיופיעו במסך הראשי</p>
-      <div class="pin-list">${list.map(({ c, depth }) => `
-        <button type="button" class="pin-item ${c.pinned ? 'on' : ''}" data-id="${c.id}" style="padding-inline-start:${12 + depth * 24}px">
-          <span>${c.emoji} ${esc(c.name)}</span><span class="pin-check">${c.pinned ? '✔' : ''}</span></button>`).join('')
-        || '<p class="muted center">עוד אין תיקיות. אפשר ליצור אותן ב"כל התיקיות".</p>'}</div>
-      <button type="button" class="btn wide" data-done>סיום</button></div>`;
-    const done = () => { d.close(); d.remove(); resolve(); };
-    d.oncancel = e => { e.preventDefault(); done(); };
-    d.onclick = async ev => {
-      const b = ev.target.closest('button');
-      if (!b) { if (ev.target === d) done(); return; }
-      if ('done' in b.dataset) return done();
-      const c = catById(b.dataset.id);
-      c.pinned = !c.pinned;
-      b.classList.toggle('on', c.pinned);
-      b.querySelector('.pin-check').textContent = c.pinned ? '✔' : '';
-      await saveCats();
-    };
-    document.body.appendChild(d);
-    d.showModal();
-  });
-}
+/* ---------- Home: the whole folder tree ---------- */
+const ui = { q: '' };
+const openFolders = new Set();
+let treeEdit = false;
 
 function viewHome() {
-  const pinned = cats.filter(c => c.pinned);
-  if (ui.cat !== 'all' && !pinned.some(c => c.id === ui.cat)) ui.cat = 'all';
-  const shown = catById(ui.cat);
   app.innerHTML = `
     <header class="top"><h1>המתכונים של אמא</h1>
-      <a class="icon-btn" href="#/settings" aria-label="גיבוי">⚙️</a></header>
+      <span class="top-tools">
+        <button class="chip ${treeEdit ? 'on' : ''}" id="editToggle">${treeEdit ? '✔️ סיום' : '✏️ עריכת תיקיות'}</button>
+        <a class="icon-btn" href="#/settings" aria-label="גיבוי">⚙️</a></span></header>
     ${backupReminder()}
     <div class="search"><input id="q" type="search" placeholder="חיפוש לפי שם או מצרך…" value="${esc(ui.q)}"></div>
-    <nav class="quick">
-      <a class="tile" href="#/tree"><span class="t-emoji">🗂️</span><span class="t-name">כל התיקיות</span></a>
-      ${pinned.map(c => `<button class="tile ${c.id === ui.cat ? 'on' : ''}" data-cat="${c.id}">
-        <span class="t-emoji">${c.emoji}</span><span class="t-name">${esc(c.name)}</span></button>`).join('')}
-      <button class="tile add" id="pinEdit" aria-label="הוספת תיקייה לגישה מהירה">
-        <span class="t-emoji">＋</span><span class="t-name">${pinned.length ? 'עריכה' : 'גישה מהירה'}</span></button>
-    </nav>
-    ${shown ? `<div class="filter-bar"><span>${shown.emoji} <b>${esc(catPath(shown.id))}</b></span>
-      <button class="later" id="clearFilter">✕ הצגת כל המתכונים</button></div>` : ''}
-    <main id="list" class="grid"></main>
-    <a class="fab" href="#/new${shown ? '/' + shown.id : ''}">＋ מתכון חדש</a>`;
-  app.querySelector('#q').addEventListener('input', e => { ui.q = e.target.value; renderList(); });
-  app.querySelectorAll('button.tile[data-cat]').forEach(b => b.onclick = () => {
-    ui.cat = ui.cat === b.dataset.cat ? 'all' : b.dataset.cat; // tap again to go back to everything
-    viewHome();
-  });
-  app.querySelector('#pinEdit').onclick = async () => { await pickPinned(); viewHome(); };
-  const clear = app.querySelector('#clearFilter');
-  if (clear) clear.onclick = () => { ui.cat = 'all'; viewHome(); };
+    <div id="results" class="grid"></div>
+    <div id="treeWrap"></div>
+    <a class="fab" href="#/new">＋ מתכון חדש</a>`;
+  app.querySelector('#q').addEventListener('input', e => { ui.q = e.target.value; showSearchOrTree(); });
+  app.querySelector('#editToggle').onclick = () => { treeEdit = !treeEdit; viewHome(); };
   const remind = app.querySelector('#remind');
   if (remind) {
     app.querySelector('#remindNow').onclick = async () => { if (await doBackup()) remind.remove(); };
     app.querySelector('#remindLater').onclick = () => { setNum('remindAfter', Date.now() + 3 * DAY); remind.remove(); };
   }
-  renderList();
+  renderTree(app.querySelector('#treeWrap'));
+  showSearchOrTree();
 }
 
-function renderList() {
-  const el = document.getElementById('list');
-  if (!recipes.length) {
-    el.innerHTML = `<div class="empty"><div class="big">📖</div><p>עוד אין כאן מתכונים.</p><p>לחצי על <b>＋ מתכון חדש</b> כדי להוסיף את הראשון.</p></div>`;
-    return;
-  }
+/* While she types in the search box, show matching recipes instead of the tree */
+function showSearchOrTree() {
   const q = ui.q.trim().toLowerCase();
-  const inFolder = ui.cat === 'all' ? null : descendantIds(ui.cat); // folder + everything inside it
-  const list = recipes.filter(r =>
-    (!inFolder || inFolder.has(r.catId)) &&
-    (!q || `${r.title} ${r.ingredients} ${r.notes || ''}`.toLowerCase().includes(q)));
-  if (!list.length) { el.innerHTML = `<div class="empty"><p>לא נמצאו מתכונים.</p></div>`; return; }
-  el.innerHTML = list.map(r => `
+  const results = app.querySelector('#results'), wrap = app.querySelector('#treeWrap');
+  wrap.hidden = !!q;
+  results.hidden = !q;
+  if (!q) { results.innerHTML = ''; return; }
+  const list = recipes.filter(r => `${r.title} ${r.ingredients} ${r.notes || ''}`.toLowerCase().includes(q));
+  results.innerHTML = list.length ? list.map(r => `
     <a class="card" href="#/r/${r.id}">
       ${r.image ? `<img src="${r.image}" alt="" loading="lazy">` : `<div class="ph">${emojiOf(r.catId)}</div>`}
       <div class="card-body">
         <div class="card-title">${r.favorite ? '❤️ ' : ''}${esc(r.title)}</div>
         <div class="card-cat">${esc(catPath(r.catId))}</div>
       </div>
-    </a>`).join('');
+    </a>`).join('') : `<div class="empty"><p>לא נמצאו מתכונים.</p></div>`;
 }
 
-/* ---------- Folder tree ---------- */
-const openFolders = new Set();
-let treeEdit = false;
-
-function viewTree() {
+function renderTree(wrap) {
   const deepCount = id => { const ids = descendantIds(id); return recipes.filter(r => ids.has(r.catId)).length; };
-  const recipeLink = r => `<a class="f-recipe" href="#/r/${r.id}">📄 ${r.favorite ? '❤️ ' : ''}${esc(r.title)}</a>`;
+  const recipeLink = r => `<a class="f-recipe" href="#/r/${r.id}">
+      ${r.image ? `<img src="${r.image}" alt="" loading="lazy">` : '<span class="f-doc">📄</span>'}
+      <span>${r.favorite ? '❤️ ' : ''}${esc(r.title)}</span></a>`;
   const folderHTML = c => {
     const kids = childrenOf(c.id), recs = recipes.filter(r => r.catId === c.id);
     return `
@@ -310,9 +261,7 @@ function viewTree() {
   };
   const loose = recipes.filter(inNoFolder);
 
-  app.innerHTML = `
-    <header class="top"><a class="back" href="#/">→ חזרה</a><h1 class="small">התיקיות שלי</h1>
-      <button class="chip ${treeEdit ? 'on' : ''}" id="editToggle">${treeEdit ? '✔️ סיום' : '✏️ עריכה'}</button></header>
+  wrap.innerHTML = `
     ${treeEdit ? '<p class="muted center">לחיצה על הסמל משנה אותו · ＋📁 מוסיף תיקייה בתוך תיקייה</p>' : ''}
     <div class="tree" id="tree">
       ${childrenOf(null).map(folderHTML).join('')}
@@ -323,12 +272,11 @@ function viewTree() {
     </div>
     <button class="btn wide secondary" id="addRoot">＋ תיקייה חדשה</button>`;
 
-  const tree = app.querySelector('#tree');
+  const tree = wrap.querySelector('#tree');
   tree.querySelectorAll('details').forEach(d => d.addEventListener('toggle', () => {
     d.open ? openFolders.add(d.dataset.id) : openFolders.delete(d.dataset.id);
   }));
-  app.querySelector('#editToggle').onclick = () => { treeEdit = !treeEdit; viewTree(); };
-  app.querySelector('#addRoot').onclick = async () => { if (await addFolder(null)) viewTree(); };
+  wrap.querySelector('#addRoot').onclick = async () => { if (await addFolder(null)) viewHome(); };
 
   tree.onclick = async e => {
     const b = e.target.closest('button');
@@ -337,15 +285,15 @@ function viewTree() {
     const ds = b.dataset;
     if (ds.sub) {
       const c = await addFolder(ds.sub);
-      if (c) { openFolders.add(ds.sub); viewTree(); }
+      if (c) { openFolders.add(ds.sub); viewHome(); }
     } else if (ds.rename) {
       const c = catById(ds.rename);
       const name = askFolderName(c.parent, c.name, c.id);
-      if (name) { c.name = name; await saveCats(); viewTree(); }
+      if (name) { c.name = name; await saveCats(); viewHome(); }
     } else if (ds.emoji) {
       const c = catById(ds.emoji);
       const em = await pickEmoji(c.emoji);
-      if (em) { c.emoji = em; await saveCats(); viewTree(); }
+      if (em) { c.emoji = em; await saveCats(); viewHome(); }
     } else if (ds.del) {
       const c = catById(ds.del);
       const kids = childrenOf(c.id), recs = recipes.filter(r => r.catId === c.id);
@@ -357,7 +305,7 @@ function viewTree() {
       for (const k of kids) k.parent = c.parent;
       for (const r of recs) { r.catId = c.parent || ''; await dbPut(r); }
       cats.splice(cats.indexOf(c), 1);
-      await saveCats(); await refresh(); viewTree();
+      await saveCats(); await refresh(); viewHome();
     }
   };
 }

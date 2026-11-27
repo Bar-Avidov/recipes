@@ -136,32 +136,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .chip.edit { color: var(--accent); border-style: dashed; }
 .center { text-align: center; }
 
-/* Quick-access tiles on the home screen */
-.quick { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 0; }
-.tile {
-  width: 108px; min-height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 6px; padding: 10px 6px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-  box-shadow: 0 1px 3px rgba(60, 40, 20, .06); cursor: pointer; text-align: center; line-height: 1.2;
-}
-.tile .t-emoji { font-size: 2rem; line-height: 1; }
-.tile .t-name { font-size: .85rem; font-weight: 600; }
-.tile.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.tile.add { border-style: dashed; background: transparent; color: var(--accent); box-shadow: none; }
-.tile.add .t-emoji { font-size: 1.6rem; }
-.filter-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  background: var(--soft); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px;
-}
-.pin-dlg { width: min(92vw, 460px); }
-.pin-list { display: flex; flex-direction: column; gap: 4px; max-height: 55vh; overflow-y: auto; margin-bottom: 8px; }
-.pin-item {
-  display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--bg);
-  border: 1px solid transparent; border-radius: 10px; padding: 12px; cursor: pointer; text-align: start;
-}
-.pin-item.on { border-color: var(--accent); background: var(--soft); font-weight: 600; }
-.pin-check { color: var(--accent); font-weight: 700; }
-@media (min-width: 700px) { .tile { width: 130px; min-height: 110px; } }
-
 /* Folder tree */
 .tree { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 16px; }
 .folder { background: var(--card); border-radius: var(--radius); box-shadow: 0 1px 3px rgba(60, 40, 20, .06); }
@@ -181,7 +155,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .f-tools button { background: none; border: 0; font-size: 1.1rem; padding: 6px; cursor: pointer; border-radius: 8px; }
 .f-tools button:active { background: var(--soft); }
 .f-body { padding: 0 14px 12px; padding-inline-start: 34px; display: flex; flex-direction: column; gap: 6px; }
-.f-recipe { display: block; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+.f-recipe { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); min-height: 52px; }
+.f-recipe img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; flex: none; }
+.f-doc { width: 44px; text-align: center; font-size: 1.3rem; flex: none; }
+#results[hidden], #treeWrap[hidden] { display: none; }
 .f-empty { color: var(--muted); font-size: .85rem; padding: 4px 2px; }
 .f-add { color: var(--accent); font-size: .9rem; font-weight: 600; padding: 6px 2px; }
 

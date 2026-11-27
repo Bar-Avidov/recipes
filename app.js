@@ -491,5 +491,21 @@ function viewSettings() {
   await migrateRecipes();
   window.addEventListener('hashchange', route);
   route();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  setupUpdates();
 })();
+
+/* ---------- Updates: pick up a new version as soon as it's on GitHub ---------- */
+function setupUpdates() {
+  if (!('serviceWorker' in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // A new version just took over. Reload to show it — but never in the middle of typing a recipe.
+    const editing = /^#\/(new|edit)/.test(location.hash);
+    if (hadController && !reloaded && !editing) { reloaded = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    // The tablet may keep the app open for days: check for a new version whenever it comes back to the front.
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+}

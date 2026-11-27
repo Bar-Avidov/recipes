@@ -1,5 +1,5 @@
 // Network first (so updates arrive as soon as she is online), cache as offline fallback.
-const CACHE = 'recipes-v1';
+const CACHE = 'recipes-v4';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -421,6 +421,13 @@ function viewEdit(id, folderId) {
     </form>`;
   app.querySelector('#cancel').onclick = goBack;
 
+  // Text boxes grow with the text, so the whole page scrolls instead of a small box inside it.
+  app.querySelectorAll('.form textarea').forEach(t => {
+    const fit = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+    t.addEventListener('input', fit);
+    requestAnimationFrame(fit);
+  });
+
   const box = app.querySelector('#photoBox'), tools = app.querySelector('#photoTools');
   function drawPhoto() {
     box.innerHTML = (image ? `<img src="${image}" alt="">` : '<span>📷 הוספת תמונה</span>') +

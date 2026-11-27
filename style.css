@@ -121,7 +121,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: var(--card); font-weight: 400; outline: none;
 }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
-.field textarea { resize: vertical; min-height: 130px; }
+.field textarea { resize: none; overflow: hidden; min-height: 130px; line-height: 1.6; }
+.field textarea[name=body] { min-height: 320px; }
 .help { font-weight: 400; color: var(--muted); font-size: .8rem; }
 .photo {
   display: grid; place-items: center; aspect-ratio: 16 / 9; background: var(--soft);

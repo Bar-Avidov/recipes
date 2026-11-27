@@ -177,6 +177,7 @@ function pickEmoji(current) {
 function route() {
   const [, page, id] = (location.hash.slice(1) || '/').split('/');
   window.scrollTo(0, 0);
+  document.onpaste = null;
   keepAwake(page === 'r');
   if (page === 'r') return viewRecipe(id);
   if (page === 'edit') return viewEdit(id);
@@ -244,6 +245,7 @@ function viewHome() {
       <span class="top-tools">
         <button class="chip ${treeEdit ? 'on' : ''}" id="editToggle">${treeEdit ? '✔️ סיום' : '✏️ עריכת תיקיות'}</button>
         <a class="icon-btn" href="#/settings" aria-label="גיבוי">⚙️</a></span></header>
+    ${draftNote()}
     ${backupReminder()}
     <div class="search"><input id="q" type="search" placeholder="חיפוש לפי שם או מצרך…" value="${esc(ui.q)}"></div>
     <div id="results" class="grid"></div>
@@ -256,8 +258,26 @@ function viewHome() {
     app.querySelector('#remindNow').onclick = async () => { if (await doBackup()) remind.remove(); };
     app.querySelector('#remindLater').onclick = () => { setNum('remindAfter', Date.now() + 3 * DAY); remind.remove(); };
   }
+  const dn = app.querySelector('#draftNote');
+  if (dn) {
+    const d = loadDraft();
+    app.querySelector('#draftGo').onclick = () => { location.hash = d.isNew ? '#/new' : '#/edit/' + d.id; };
+    app.querySelector('#draftDrop').onclick = () => {
+      if (confirm('למחוק את המתכון שלא נשמר?')) { clearDraft(); dn.remove(); }
+    };
+  }
   renderTree(app.querySelector('#treeWrap'));
   showSearchOrTree();
+}
+
+/* A recipe she started and didn't save (e.g. the tablet closed the app while she was in Google) */
+function draftNote() {
+  const d = loadDraft();
+  if (!d) return '';
+  if (!d.isNew && !recipes.some(r => r.id === d.id)) { clearDraft(); return ''; }
+  const title = (d.data && d.data.title || '').trim();
+  return `<div class="remind" id="draftNote"><span>✏️ יש מתכון שהתחלת ולא נשמר${title ? `: <b>${esc(title)}</b>` : ''}</span>
+    <button class="btn" id="draftGo">להמשיך</button><button class="later" id="draftDrop">למחוק</button></div>`;
 }
 
 /* While she types in the search box, show matching recipes instead of the tree */
@@ -402,17 +422,54 @@ async function resizeImage(file, max = 1200) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/* ---------- Draft: keep what she typed if she leaves the app (e.g. to Google) ---------- */
+const DRAFT_KEY = 'recipeDraft';
+function loadDraft() {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+    return d && Date.now() - d.at < 3 * DAY ? d : null;
+  } catch { return null; }
+}
+function saveDraft(d) {
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...d, at: Date.now() })); }
+  catch { try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...d, image: '', at: Date.now() })); } catch {} }
+}
+const clearDraft = () => { try { localStorage.removeItem(DRAFT_KEY); } catch {} };
+
+/* ---------- Pictures from the clipboard (copied in Google Images) ---------- */
+async function imageFromClipboard() {
+  if (!navigator.clipboard || !navigator.clipboard.read) return null;
+  const items = await navigator.clipboard.read();
+  for (const it of items) {
+    const type = it.types.find(t => t.startsWith('image/'));
+    if (type) return it.getType(type);
+  }
+  return null;
+}
+const PASTE_HELP = 'לא מצאתי תמונה להדביק.\n\nבגוגל: לחיצה ארוכה על התמונה ← "העתקת תמונה", ואז לחזור לכאן וללחוץ "הדבקת תמונה".\n\nאם זה לא עובד: לבחור "הורדת תמונה", ואז כאן "הוספת תמונה" ולבחור אותה מההורדות.';
+
 function viewEdit(id, folderId) {
   const existing = id ? recipes.find(x => x.id === id) : null;
   if (id && !existing) { location.hash = '#/'; return; }
-  const r = existing || { id: uid(), title: '', catId: catById(folderId) ? folderId : '', body: '', link: '', notes: '', image: '', favorite: false, created: Date.now() };
+  // Work on a copy, so nothing changes until she presses "save"
+  const r = existing ? { ...existing } : { id: uid(), title: '', catId: catById(folderId) ? folderId : '', body: '', link: '', notes: '', image: '', favorite: false, created: Date.now() };
+
+  // Unsaved work from before (she went to Google / the app was closed)? Continue from there.
+  const draft = loadDraft();
+  const restored = draft && (existing ? draft.id === r.id : draft.isNew);
+  if (restored) Object.assign(r, draft.data, { id: draft.id });
   let image = r.image;
 
   app.innerHTML = `
     <header class="top"><button class="back" id="cancel">ביטול</button>
       <h1 class="small">${existing ? 'עריכת מתכון' : 'מתכון חדש'}</h1><span style="width:40px"></span></header>
+    ${restored ? '<p class="restored">✏️ ממשיכים מאיפה שהפסקת</p>' : ''}
     <form class="form" id="f">
       <label class="photo" id="photoBox"></label>
+      <div class="photo-actions">
+        <button type="button" class="btn secondary" id="gSearch">🔍 חיפוש תמונה בגוגל</button>
+        <button type="button" class="btn secondary" id="pasteImg">📋 הדבקת תמונה</button>
+      </div>
       <div id="photoTools"></div>
       <label class="field">שם המתכון
         <input type="text" name="title" required value="${esc(r.title)}" placeholder="למשל: עוגת שמרים של סבתא"></label>
@@ -426,7 +483,16 @@ function viewEdit(id, folderId) {
         <textarea name="notes" rows="3" placeholder="בפעם הבאה פחות סוכר…">${esc(r.notes)}</textarea></label>
       <button class="btn" type="submit">💾 שמירה</button>
     </form>`;
-  app.querySelector('#cancel').onclick = goBack;
+  const form = app.querySelector('#f');
+  app.querySelector('#cancel').onclick = () => { clearDraft(); goBack(); };
+
+  const formData = () => {
+    const f = new FormData(form);
+    return { title: f.get('title'), catId: f.get('catId') === '__new__' ? '' : f.get('catId'), body: f.get('body'), link: f.get('link'), notes: f.get('notes'), image };
+  };
+  const keepDraft = () => saveDraft({ id: r.id, isNew: !existing, data: formData() });
+  form.addEventListener('input', keepDraft);
+  form.addEventListener('change', keepDraft);
 
   // Text boxes grow with the text, so the whole page scrolls instead of a small box inside it.
   app.querySelectorAll('.form textarea').forEach(t => {
@@ -436,21 +502,39 @@ function viewEdit(id, folderId) {
   });
 
   const box = app.querySelector('#photoBox'), tools = app.querySelector('#photoTools');
+  async function useImage(blob) {
+    box.innerHTML = '<span>טוען תמונה…</span>';
+    try { image = await resizeImage(blob); keepDraft(); } catch { alert('לא הצלחתי לפתוח את התמונה'); }
+    drawPhoto();
+  }
   function drawPhoto() {
     box.innerHTML = (image ? `<img src="${image}" alt="">` : '<span>📷 הוספת תמונה</span>') +
       '<input type="file" accept="image/*" id="photo" hidden>';
     tools.innerHTML = image ? '<button type="button" class="link" id="rmPhoto">הסרת התמונה</button>' : '';
-    box.querySelector('#photo').onchange = async e => {
-      const file = e.target.files[0];
-      if (!file) return;
-      box.innerHTML = '<span>טוען תמונה…</span>';
-      try { image = await resizeImage(file); } catch { alert('לא הצלחתי לפתוח את התמונה'); }
-      drawPhoto();
-    };
+    box.querySelector('#photo').onchange = e => { const file = e.target.files[0]; if (file) useImage(file); };
     const rm = tools.querySelector('#rmPhoto');
-    if (rm) rm.onclick = () => { image = ''; drawPhoto(); };
+    if (rm) rm.onclick = () => { image = ''; keepDraft(); drawPhoto(); };
   }
   drawPhoto();
+
+  app.querySelector('#gSearch').onclick = () => {
+    const title = form.title.value.trim();
+    if (!title) { alert('קודם כתבי את שם המתכון, ואז אחפש לו תמונה.'); form.title.focus(); return; }
+    keepDraft();
+    window.open('https://www.google.com/search?udm=2&q=' + encodeURIComponent(title), '_blank', 'noopener');
+  };
+  app.querySelector('#pasteImg').onclick = async () => {
+    try {
+      const blob = await imageFromClipboard();
+      if (blob) return useImage(blob);
+    } catch {}
+    alert(PASTE_HELP);
+  };
+  // Also works with a regular "paste" (e.g. Ctrl+V on a computer)
+  document.onpaste = e => {
+    const file = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
+    if (file) { e.preventDefault(); useImage(file); }
+  };
 
   const sel = app.querySelector('select[name=catId]');
   function fillSelect(selected) {
@@ -465,21 +549,18 @@ function viewEdit(id, folderId) {
     if (sel.value !== '__new__') { sel.dataset.prev = sel.value; return; }
     const c = await addFolder(null);
     fillSelect(c ? c.id : sel.dataset.prev);
+    keepDraft();
   };
 
-  app.querySelector('#f').onsubmit = async e => {
+  form.onsubmit = async e => {
     e.preventDefault();
-    const f = new FormData(e.target);
-    const rawLink = f.get('link').trim();
-    const link = cleanLink(rawLink);
-    if (rawLink && !link) { alert('הקישור לא נראה תקין. אפשר להעתיק אותו שוב מהאתר או מאינסטגרם.'); return; }
-    Object.assign(r, {
-      title: f.get('title').trim(), catId: f.get('catId'),
-      body: f.get('body'), link, notes: f.get('notes').trim(),
-      image, updated: Date.now(),
-    });
+    const d = formData();
+    const link = cleanLink(d.link);
+    if (d.link.trim() && !link) { alert('הקישור לא נראה תקין. אפשר להעתיק אותו שוב מהאתר או מאינסטגרם.'); return; }
+    Object.assign(r, { title: d.title.trim(), catId: d.catId, body: d.body, link, notes: d.notes.trim(), image, updated: Date.now() });
     if (!r.title) return;
     await dbPut(r); await refresh();
+    clearDraft();
     location.replace('#/r/' + r.id);
   };
 }

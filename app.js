@@ -109,6 +109,11 @@ async function migrateRecipes() {
   if (catsChanged) await saveCats();
 }
 
+/* Photo framing: which part of the photo shows when it doesn't fit the frame ("x% y%", set by dragging) */
+const posOf = r => (/^\d{1,3}(\.\d)?% \d{1,3}(\.\d)?%$/.test(r.imagePos || '') ? r.imagePos : '50% 50%');
+const posStyle = r => `style="object-position:${posOf(r)}"`;
+const clamp = v => Math.min(100, Math.max(0, v));
+
 /* Links: accept "www.instagram.com/…" too, but only ever open http(s) addresses */
 function cleanLink(s) {
   s = (s || '').trim();
@@ -290,7 +295,7 @@ function showSearchOrTree() {
   const list = recipes.filter(r => `${r.title} ${r.body || ''} ${r.notes || ''}`.toLowerCase().includes(q));
   results.innerHTML = list.length ? list.map(r => `
     <a class="card" href="#/r/${r.id}">
-      ${r.image ? `<img src="${r.image}" alt="" loading="lazy">` : `<div class="ph">${emojiOf(r.catId)}</div>`}
+      ${r.image ? `<img src="${r.image}" alt="" loading="lazy" ${posStyle(r)}>` : `<div class="ph">${emojiOf(r.catId)}</div>`}
       <div class="card-body">
         <div class="card-title">${r.favorite ? '❤️ ' : ''}${esc(r.title)}</div>
         <div class="card-cat">${esc(catPath(r.catId))}</div>
@@ -301,7 +306,7 @@ function showSearchOrTree() {
 function renderTree(wrap) {
   const deepCount = id => { const ids = descendantIds(id); return recipes.filter(r => ids.has(r.catId)).length; };
   const recipeLink = r => `<a class="f-recipe" href="#/r/${r.id}">
-      ${r.image ? `<img src="${r.image}" alt="" loading="lazy">` : '<span class="f-doc">📄</span>'}
+      ${r.image ? `<img src="${r.image}" alt="" loading="lazy" ${posStyle(r)}>` : '<span class="f-doc">📄</span>'}
       <span>${r.favorite ? '❤️ ' : ''}${esc(r.title)}</span></a>`;
   const folderHTML = c => {
     const kids = childrenOf(c.id), recs = recipes.filter(r => r.catId === c.id);
@@ -383,8 +388,10 @@ function viewRecipe(id) {
   const link = cleanLink(r.link);
   app.innerHTML = `
     <header class="top"><button class="back" id="back">→ חזרה</button>
-      <button class="icon-btn" id="fav" aria-label="מועדף">${r.favorite ? '❤️' : '🤍'}</button></header>
-    ${r.image ? `<img class="hero" src="${r.image}" alt="">` : ''}
+      <span class="top-tools">
+        <a class="chip edit-top" href="#/edit/${r.id}">✏️ עריכה</a>
+        <button class="icon-btn" id="fav" aria-label="מועדף">${r.favorite ? '❤️' : '🤍'}</button></span></header>
+    ${r.image ? `<img class="hero" src="${r.image}" alt="" ${posStyle(r)}>` : ''}
     <article class="recipe">
       <h1>${esc(r.title)}</h1>
       ${catById(r.catId) ? `<span class="tag">${emojiOf(r.catId)} ${esc(catPath(r.catId))}</span>` : ''}
@@ -392,8 +399,7 @@ function viewRecipe(id) {
       ${(r.body || '').trim() ? `<h2>מצרכים ואופן הכנה</h2><div class="body-text">${bodyHTML(r.body)}</div>` : ''}
       ${r.notes ? `<h2>הערות</h2><p class="notes">${esc(r.notes)}</p>` : ''}
       <div class="actions">
-        <a class="btn" href="#/edit/${r.id}">✏️ עריכה</a>
-        <button class="btn danger" id="del">🗑 מחיקה</button>
+        <button class="btn danger" id="del">🗑 מחיקת המתכון</button>
       </div>
     </article>`;
   app.querySelector('#back').onclick = goBack;
@@ -459,13 +465,16 @@ function viewEdit(id, folderId) {
   const restored = draft && (existing ? draft.id === r.id : draft.isNew);
   if (restored) Object.assign(r, draft.data, { id: draft.id });
   let image = r.image;
+  let pos = posOf(r);
+  let adjusting = false;
 
   app.innerHTML = `
     <header class="top"><button class="back" id="cancel">ביטול</button>
       <h1 class="small">${existing ? 'עריכת מתכון' : 'מתכון חדש'}</h1><span style="width:40px"></span></header>
     ${restored ? '<p class="restored">✏️ ממשיכים מאיפה שהפסקת</p>' : ''}
     <form class="form" id="f">
-      <label class="photo" id="photoBox"></label>
+      <div class="photo" id="photoBox"></div>
+      <input type="file" accept="image/*" id="photoFile" hidden>
       <div class="photo-actions">
         <button type="button" class="btn secondary" id="gSearch">🔍 חיפוש תמונה בגוגל</button>
         <button type="button" class="btn secondary" id="pasteImg">📋 הדבקת תמונה</button>
@@ -488,7 +497,7 @@ function viewEdit(id, folderId) {
 
   const formData = () => {
     const f = new FormData(form);
-    return { title: f.get('title'), catId: f.get('catId') === '__new__' ? '' : f.get('catId'), body: f.get('body'), link: f.get('link'), notes: f.get('notes'), image };
+    return { title: f.get('title'), catId: f.get('catId') === '__new__' ? '' : f.get('catId'), body: f.get('body'), link: f.get('link'), notes: f.get('notes'), image, imagePos: pos };
   };
   const keepDraft = () => saveDraft({ id: r.id, isNew: !existing, data: formData() });
   form.addEventListener('input', keepDraft);
@@ -502,19 +511,53 @@ function viewEdit(id, folderId) {
   });
 
   const box = app.querySelector('#photoBox'), tools = app.querySelector('#photoTools');
+  const fileInput = app.querySelector('#photoFile');
+  fileInput.onchange = e => { const file = e.target.files[0]; if (file) useImage(file); e.target.value = ''; };
   async function useImage(blob) {
     box.innerHTML = '<span>טוען תמונה…</span>';
-    try { image = await resizeImage(blob); keepDraft(); } catch { alert('לא הצלחתי לפתוח את התמונה'); }
+    try { image = await resizeImage(blob); pos = '50% 50%'; adjusting = false; keepDraft(); } catch { alert('לא הצלחתי לפתוח את התמונה'); }
     drawPhoto();
   }
   function drawPhoto() {
-    box.innerHTML = (image ? `<img src="${image}" alt="">` : '<span>📷 הוספת תמונה</span>') +
-      '<input type="file" accept="image/*" id="photo" hidden>';
-    tools.innerHTML = image ? '<button type="button" class="link" id="rmPhoto">הסרת התמונה</button>' : '';
-    box.querySelector('#photo').onchange = e => { const file = e.target.files[0]; if (file) useImage(file); };
-    const rm = tools.querySelector('#rmPhoto');
-    if (rm) rm.onclick = () => { image = ''; keepDraft(); drawPhoto(); };
+    box.classList.toggle('has-img', !!image);
+    box.classList.toggle('adjusting', adjusting);
+    box.innerHTML = image
+      ? `<img src="${image}" alt="" draggable="false" style="object-position:${pos}">` +
+        (adjusting ? '<div class="adjust-hint">✋ גררי את התמונה עד שרואים את מה שצריך</div>' : '')
+      : '<span>📷 הוספת תמונה</span>';
+    tools.innerHTML = image ? `
+      <button type="button" class="btn ${adjusting ? '' : 'secondary'}" id="adjust">${adjusting ? '✔️ סיום כיוון' : '✋ כיוון התמונה'}</button>
+      <button type="button" class="btn secondary" id="replace">🔄 החלפת תמונה</button>
+      <button type="button" class="link" id="rmPhoto">הסרת התמונה</button>` : '';
+    if (!image) return;
+    tools.querySelector('#adjust').onclick = () => { adjusting = !adjusting; drawPhoto(); };
+    tools.querySelector('#replace').onclick = () => fileInput.click();
+    tools.querySelector('#rmPhoto').onclick = () => { image = ''; adjusting = false; keepDraft(); drawPhoto(); };
   }
+  box.onclick = () => { if (!image) fileInput.click(); };
+
+  // Drag the photo inside its frame to choose which part shows (only in "adjust" mode, so the page still scrolls normally)
+  let drag = null;
+  box.addEventListener('pointerdown', e => {
+    if (!adjusting || !image) return;
+    const [px, py] = pos.split(' ').map(parseFloat);
+    drag = { x: e.clientX, y: e.clientY, px, py, img: box.querySelector('img') };
+    box.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  box.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const { img } = drag, bw = box.clientWidth, bh = box.clientHeight;
+    const s = Math.max(bw / img.naturalWidth, bh / img.naturalHeight);
+    const overX = img.naturalWidth * s - bw, overY = img.naturalHeight * s - bh; // how much of the photo is hidden
+    const px = overX > 1 ? clamp(drag.px - (e.clientX - drag.x) / overX * 100) : drag.px;
+    const py = overY > 1 ? clamp(drag.py - (e.clientY - drag.y) / overY * 100) : drag.py;
+    pos = `${px.toFixed(1)}% ${py.toFixed(1)}%`;
+    img.style.objectPosition = pos;
+  });
+  const endDrag = () => { if (drag) { drag = null; keepDraft(); } };
+  box.addEventListener('pointerup', endDrag);
+  box.addEventListener('pointercancel', endDrag);
   drawPhoto();
 
   app.querySelector('#gSearch').onclick = () => {
@@ -557,7 +600,7 @@ function viewEdit(id, folderId) {
     const d = formData();
     const link = cleanLink(d.link);
     if (d.link.trim() && !link) { alert('הקישור לא נראה תקין. אפשר להעתיק אותו שוב מהאתר או מאינסטגרם.'); return; }
-    Object.assign(r, { title: d.title.trim(), catId: d.catId, body: d.body, link, notes: d.notes.trim(), image, updated: Date.now() });
+    Object.assign(r, { title: d.title.trim(), catId: d.catId, body: d.body, link, notes: d.notes.trim(), image, imagePos: image ? pos : '', updated: Date.now() });
     if (!r.title) return;
     await dbPut(r); await refresh();
     clearDraft();

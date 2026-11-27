@@ -76,18 +76,57 @@ async function loadCats() {
 }
 const saveCats = () => metaPut('categories', cats);
 
-// Older versions stored the category *name* on the recipe; move to folder ids.
+// Bring recipes saved by older versions of the app up to date.
 async function migrateRecipes() {
-  let changed = false;
+  let catsChanged = false;
   for (const r of recipes) {
-    if (r.catId !== undefined) continue;
-    let c = r.category ? cats.find(x => x.name === r.category && !x.parent) : null;
-    if (!c && r.category) { c = { id: uid(), name: r.category, emoji: '📁', parent: null }; cats.push(c); }
-    r.catId = c ? c.id : '';
-    delete r.category;
-    await dbPut(r); changed = true;
+    let changed = false;
+    // 1) category *name* → folder id
+    if (r.catId === undefined) {
+      let c = r.category ? cats.find(x => x.name === r.category && !x.parent) : null;
+      if (!c && r.category) { c = { id: uid(), name: r.category, emoji: '📁', parent: null }; cats.push(c); catsChanged = true; }
+      r.catId = c ? c.id : '';
+      delete r.category;
+      changed = true;
+    }
+    // 2) separate "ingredients" + "steps" boxes → one "ingredients and method" box
+    if (r.body === undefined) {
+      const parts = [];
+      if ((r.ingredients || '').trim()) parts.push('מצרכים:\n' + r.ingredients.trim());
+      if ((r.steps || '').trim()) parts.push('אופן ההכנה:\n' + r.steps.trim());
+      r.body = parts.join('\n\n');
+      delete r.ingredients; delete r.steps;
+      changed = true;
+    }
+    if (changed) await dbPut(r);
   }
-  if (changed) await saveCats();
+  if (catsChanged) await saveCats();
+}
+
+/* Links: accept "www.instagram.com/…" too, but only ever open http(s) addresses */
+function cleanLink(s) {
+  s = (s || '').trim();
+  if (!s) return '';
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = 'https://' + s;
+  try { const u = new URL(s); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; }
+}
+function linkLabel(href) {
+  const host = new URL(href).hostname.replace(/^www\./, '');
+  if (/instagram\.com$/.test(host)) return '📸 פתיחה באינסטגרם';
+  if (/youtube\.com$|youtu\.be$/.test(host)) return '▶️ פתיחה ביוטיוב';
+  if (/facebook\.com$|fb\.watch$/.test(host)) return '👍 פתיחה בפייסבוק';
+  if (/tiktok\.com$/.test(host)) return '🎵 פתיחה בטיקטוק';
+  return `🔗 פתיחת הקישור (${host})`;
+}
+
+/* Show the free-text recipe nicely: a line ending with ":" becomes a small heading */
+function bodyHTML(text) {
+  return String(text || '').split('\n').map(l => {
+    const t = l.trim();
+    if (!t) return '<div class="b-gap"></div>';
+    if (/[:：]$/.test(t) && t.length <= 40) return `<h3 class="b-head">${esc(t.replace(/[:：]$/, ''))}</h3>`;
+    return `<p class="b-line">${esc(t)}</p>`;
+  }).join('');
 }
 
 function askFolderName(parent, current = '', exceptId = null) {
@@ -221,7 +260,7 @@ function showSearchOrTree() {
   wrap.hidden = !!q;
   results.hidden = !q;
   if (!q) { results.innerHTML = ''; return; }
-  const list = recipes.filter(r => `${r.title} ${r.ingredients} ${r.notes || ''}`.toLowerCase().includes(q));
+  const list = recipes.filter(r => `${r.title} ${r.body || ''} ${r.notes || ''}`.toLowerCase().includes(q));
   results.innerHTML = list.length ? list.map(r => `
     <a class="card" href="#/r/${r.id}">
       ${r.image ? `<img src="${r.image}" alt="" loading="lazy">` : `<div class="ph">${emojiOf(r.catId)}</div>`}
@@ -314,7 +353,7 @@ function renderTree(wrap) {
 function viewRecipe(id) {
   const r = recipes.find(x => x.id === id);
   if (!r) { location.hash = '#/'; return; }
-  const ings = lines(r.ingredients), steps = lines(r.steps);
+  const link = cleanLink(r.link);
   app.innerHTML = `
     <header class="top"><button class="back" id="back">→ חזרה</button>
       <button class="icon-btn" id="fav" aria-label="מועדף">${r.favorite ? '❤️' : '🤍'}</button></header>
@@ -322,13 +361,9 @@ function viewRecipe(id) {
     <article class="recipe">
       <h1>${esc(r.title)}</h1>
       ${catById(r.catId) ? `<span class="tag">${emojiOf(r.catId)} ${esc(catPath(r.catId))}</span>` : ''}
-      <div class="cols">
-        ${ings.length ? `<section class="col-ings"><h2>מצרכים</h2><ul class="ings">${ings.map(l => `<li><label><input type="checkbox"><span>${esc(l)}</span></label></li>`).join('')}</ul></section>` : ''}
-        <section class="col-steps">
-          ${steps.length ? `<h2>אופן ההכנה</h2><ol class="steps">${steps.map(l => `<li>${esc(l)}</li>`).join('')}</ol>` : ''}
-          ${r.notes ? `<h2>הערות</h2><p class="notes">${esc(r.notes)}</p>` : ''}
-        </section>
-      </div>
+      ${link ? `<a class="btn link-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(link))}</a>` : ''}
+      ${(r.body || '').trim() ? `<h2>מצרכים ואופן הכנה</h2><div class="body-text">${bodyHTML(r.body)}</div>` : ''}
+      ${r.notes ? `<h2>הערות</h2><p class="notes">${esc(r.notes)}</p>` : ''}
       <div class="actions">
         <a class="btn" href="#/edit/${r.id}">✏️ עריכה</a>
         <button class="btn danger" id="del">🗑 מחיקה</button>
@@ -363,7 +398,7 @@ async function resizeImage(file, max = 1200) {
 function viewEdit(id, folderId) {
   const existing = id ? recipes.find(x => x.id === id) : null;
   if (id && !existing) { location.hash = '#/'; return; }
-  const r = existing || { id: uid(), title: '', catId: catById(folderId) ? folderId : '', ingredients: '', steps: '', notes: '', image: '', favorite: false, created: Date.now() };
+  const r = existing || { id: uid(), title: '', catId: catById(folderId) ? folderId : '', body: '', link: '', notes: '', image: '', favorite: false, created: Date.now() };
   let image = r.image;
 
   app.innerHTML = `
@@ -376,10 +411,10 @@ function viewEdit(id, folderId) {
         <input type="text" name="title" required value="${esc(r.title)}" placeholder="למשל: עוגת שמרים של סבתא"></label>
       <label class="field">תיקייה
         <select name="catId"></select></label>
-      <label class="field">מצרכים <span class="help">כל מצרך בשורה נפרדת</span>
-        <textarea name="ingredients" rows="8" placeholder="3 כוסות קמח&#10;1 כוס סוכר&#10;2 ביצים">${esc(r.ingredients)}</textarea></label>
-      <label class="field">אופן ההכנה <span class="help">כל שלב בשורה נפרדת</span>
-        <textarea name="steps" rows="8" placeholder="מחממים תנור ל-180 מעלות&#10;מערבבים את כל היבשים">${esc(r.steps)}</textarea></label>
+      <label class="field">מצרכים ואופן הכנה
+        <textarea name="body" rows="14" placeholder="מצרכים:&#10;3 כוסות קמח&#10;1 כוס סוכר&#10;2 ביצים&#10;&#10;אופן ההכנה:&#10;מחממים תנור ל-180 מעלות&#10;מערבבים את כל היבשים…">${esc(r.body)}</textarea></label>
+      <label class="field">קישור <span class="help">לא חובה · אתר, אינסטגרם, יוטיוב…</span>
+        <input type="text" name="link" inputmode="url" autocomplete="off" autocapitalize="off" dir="ltr" value="${esc(r.link || '')}" placeholder="https://www.instagram.com/…"></label>
       <label class="field">הערות <span class="help">לא חובה</span>
         <textarea name="notes" rows="3" placeholder="בפעם הבאה פחות סוכר…">${esc(r.notes)}</textarea></label>
       <button class="btn" type="submit">💾 שמירה</button>
@@ -421,9 +456,12 @@ function viewEdit(id, folderId) {
   app.querySelector('#f').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
+    const rawLink = f.get('link').trim();
+    const link = cleanLink(rawLink);
+    if (rawLink && !link) { alert('הקישור לא נראה תקין. אפשר להעתיק אותו שוב מהאתר או מאינסטגרם.'); return; }
     Object.assign(r, {
       title: f.get('title').trim(), catId: f.get('catId'),
-      ingredients: f.get('ingredients'), steps: f.get('steps'), notes: f.get('notes').trim(),
+      body: f.get('body'), link, notes: f.get('notes').trim(),
       image, updated: Date.now(),
     });
     if (!r.title) return;

@@ -1,7 +1,7 @@
 // Network first (so updates arrive as soon as she is online), saved copy as offline fallback.
 // 'no-cache' makes the browser ask GitHub whether a file changed every time, instead of
 // trusting its own copy for 10 minutes (GitHub Pages sends max-age=600).
-const CACHE = 'recipes-v7';
+const CACHE = 'recipes-v8';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

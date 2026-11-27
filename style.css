@@ -94,6 +94,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .notes { white-space: pre-wrap; background: var(--soft); padding: 12px 14px; border-radius: var(--radius); margin: 0; }
 .actions { display: flex; gap: 10px; margin-top: 28px; }
 
+/* One free-text box: ingredients and method */
+.body-text { background: var(--card); border-radius: var(--radius); padding: 16px 18px; line-height: 1.7; }
+.b-line { margin: 0; }
+.b-gap { height: .7em; }
+.b-head { margin: .4em 0 .2em; font-size: 1.05rem; color: var(--accent); }
+.b-head:first-child { margin-top: 0; }
+.link-btn { display: flex; width: fit-content; max-width: 100%; margin-top: 14px; padding: 12px 18px; overflow-wrap: anywhere; }
+@media (min-width: 900px) { .body-text, .notes { max-width: 820px; } }
+
 /* Buttons */
 .btn {
   flex: 1; display: inline-flex; justify-content: center; align-items: center; gap: 6px;

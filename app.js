@@ -389,6 +389,7 @@ function viewRecipe(id) {
   app.innerHTML = `
     <header class="top"><button class="back" id="back">→ חזרה</button>
       <span class="top-tools">
+        <button class="chip" id="share">📤 שיתוף</button>
         <a class="chip edit-top" href="#/edit/${r.id}">✏️ עריכה</a>
         <button class="icon-btn" id="fav" aria-label="מועדף">${r.favorite ? '❤️' : '🤍'}</button></span></header>
     ${r.image ? `<img class="hero" src="${r.image}" alt="" ${posStyle(r)}>` : ''}
@@ -403,6 +404,7 @@ function viewRecipe(id) {
       </div>
     </article>`;
   app.querySelector('#back').onclick = goBack;
+  app.querySelector('#share').onclick = () => shareRecipe(r);
   app.querySelector('#fav').onclick = async e => {
     r.favorite = !r.favorite; r.updated = Date.now();
     await dbPut(r);
@@ -413,6 +415,37 @@ function viewRecipe(id) {
     await dbDelete(r.id); await refresh();
     location.replace('#/');
   };
+}
+
+/* ---------- Share a recipe (WhatsApp, email…) through the tablet's own share menu ---------- */
+function recipeText(r) {
+  const parts = [`🍽️ ${r.title}`];
+  if ((r.body || '').trim()) parts.push(r.body.trim());
+  if ((r.notes || '').trim()) parts.push('הערות:\n' + r.notes.trim());
+  const link = cleanLink(r.link);
+  if (link) parts.push('🔗 ' + link);
+  return parts.join('\n\n');
+}
+async function shareRecipe(r) {
+  const text = recipeText(r);
+  if (navigator.share) {
+    // With the photo when the app on the other side can take one (WhatsApp, Gmail…), otherwise text only
+    if (r.image) {
+      try {
+        const blob = await (await fetch(r.image)).blob();
+        const file = new File([blob], 'recipe.jpg', { type: blob.type || 'image/jpeg' });
+        if (navigator.canShare && navigator.canShare({ files: [file], text })) {
+          await navigator.share({ files: [file], title: r.title, text });
+          return;
+        }
+      } catch (err) { if (err.name === 'AbortError') return; }
+    }
+    try { await navigator.share({ title: r.title, text }); return; }
+    catch (err) { if (err.name === 'AbortError') return; }
+  }
+  // No share menu (e.g. some computers): copy the recipe so it can be pasted anywhere
+  try { await navigator.clipboard.writeText(text); alert('המתכון הועתק ✔️\nאפשר להדביק אותו בוואטסאפ או במייל.'); }
+  catch { alert('לא הצלחתי לשתף מהמכשיר הזה.'); }
 }
 
 /* ---------- Add / edit ---------- */

@@ -412,7 +412,7 @@ function viewEdit(id, folderId) {
       <label class="field">תיקייה
         <select name="catId"></select></label>
       <label class="field">מצרכים ואופן הכנה
-        <textarea name="body" rows="14" placeholder="מצרכים:&#10;3 כוסות קמח&#10;1 כוס סוכר&#10;2 ביצים&#10;&#10;אופן ההכנה:&#10;מחממים תנור ל-180 מעלות&#10;מערבבים את כל היבשים…">${esc(r.body)}</textarea></label>
+        <textarea name="body" rows="14" placeholder="הכנס מתכון">${esc(r.body)}</textarea></label>
       <label class="field">קישור <span class="help">לא חובה · אתר, אינסטגרם, יוטיוב…</span>
         <input type="text" name="link" inputmode="url" autocomplete="off" autocapitalize="off" dir="ltr" value="${esc(r.link || '')}" placeholder="https://www.instagram.com/…"></label>
       <label class="field">הערות <span class="help">לא חובה</span>

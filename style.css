@@ -173,11 +173,16 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .f-add { color: var(--accent); font-size: .9rem; font-weight: 600; padding: 6px 2px; }
 
 /* Emoji picker */
-.emoji-dlg { border: 0; border-radius: 20px; padding: 0; max-width: min(92vw, 460px); background: var(--card); }
+.emoji-dlg { border: 0; border-radius: 20px; padding: 0; width: min(92vw, 460px); max-width: none; background: var(--card); }
 .emoji-dlg::backdrop { background: rgba(40, 30, 20, .35); }
 .emoji-inner { padding: 18px; }
 .emoji-inner h3 { margin: 0 0 12px; text-align: center; }
+.emoji-scroll { max-height: 62vh; overflow-y: auto; margin-bottom: 10px; }
+.emoji-group { font-size: .85rem; font-weight: 700; color: var(--muted); margin: 12px 2px 6px; }
+.emoji-group:first-child { margin-top: 0; }
 .emoji-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.emoji-grid button { min-width: 0; }
+@media (min-width: 700px) { .emoji-dlg { width: min(92vw, 600px); } .emoji-grid { grid-template-columns: repeat(8, 1fr); } }
 .emoji-grid button { font-size: 1.7rem; background: var(--bg); border: 1px solid transparent; border-radius: 12px; padding: 8px 0; cursor: pointer; }
 .emoji-grid button.on { border-color: var(--accent); background: var(--soft); }
 

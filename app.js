@@ -41,8 +41,14 @@ const DEFAULT_CATS = [
   { name: 'דגים', emoji: '🐟' }, { name: 'תבשילים', emoji: '🍲' }, { name: 'תוספות', emoji: '🍚' },
   { name: 'סלטים', emoji: '🥗' }, { name: 'מרקים', emoji: '🥣' }, { name: 'חגים', emoji: '🕯️' }, { name: 'אחר', emoji: '🍽️' },
 ];
-const EMOJIS = ['📁', '🍰', '🎂', '🧁', '🍪', '🥐', '🍞', '🥧', '🍮', '🍨', '🍫', '🍗', '🥩', '🍖', '🐟', '🍤',
-  '🍲', '🥘', '🍝', '🍕', '🍚', '🥔', '🥗', '🥒', '🥕', '🥣', '🍳', '🫓', '🥙', '🕯️', '🍷', '☕', '🍋', '🍎', '🌶️', '❤️', '⭐', '🍽️'];
+// Icons she can pick for a folder, grouped so they're easy to find
+const EMOJI_GROUPS = [
+  ['מאפים ומתוקים', ['🍩', '🍰', '🎂', '🧁', '🍪', '🥐', '🍞', '🥖', '🥨', '🥯', '🫓', '🥞', '🧇', '🍮', '🍨', '🍦', '🍫', '🍬', '🍯']],
+  ['פשטידות ומנות', ['🥧', '🍳', '🥚', '🧀', '🫕', '🥘', '🍲', '🍛', '🍝', '🍜', '🥟', '🍕', '🥙', '🌯', '🥪', '🍚', '🥣']],
+  ['ירקות ופירות', ['🥦', '🥕', '🌽', '🍆', '🫑', '🥒', '🥬', '🍅', '🧅', '🧄', '🥔', '🍠', '🍄', '🫒', '🥑', '🥗', '🌶️', '🍋', '🍎', '🍊', '🍓', '🍇', '🍌', '🍉', '🥜']],
+  ['בשר ודגים', ['🍗', '🍖', '🥩', '🍔', '🌭', '🐟', '🍤', '🍣']],
+  ['שונות', ['📁', '🕯️', '🍷', '☕', '🫖', '🧃', '❤️', '⭐', '🎉', '🍽️']],
+];
 const NO_CAT = 'ללא תיקייה';
 let cats = [];
 
@@ -151,8 +157,9 @@ function pickEmoji(current) {
   return new Promise(resolve => {
     const d = document.createElement('dialog');
     d.className = 'emoji-dlg';
-    d.innerHTML = `<div class="emoji-inner"><h3>בחרי סמל</h3><div class="emoji-grid">${EMOJIS.map(e =>
-      `<button type="button" class="${e === current ? 'on' : ''}">${e}</button>`).join('')}</div>
+    d.innerHTML = `<div class="emoji-inner"><h3>בחרי סמל</h3><div class="emoji-scroll">${EMOJI_GROUPS.map(([title, list]) =>
+      `<div class="emoji-group">${title}</div><div class="emoji-grid">${list.map(e =>
+        `<button type="button" class="${e === current ? 'on' : ''}">${e}</button>`).join('')}</div>`).join('')}</div>
       <button type="button" class="btn secondary wide" data-cancel>ביטול</button></div>`;
     const done = v => { d.close(); d.remove(); resolve(v); };
     d.oncancel = e => { e.preventDefault(); done(null); }; // Back button / Escape

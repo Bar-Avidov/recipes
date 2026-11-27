@@ -470,7 +470,8 @@ function viewEdit(id, folderId) {
 
   app.innerHTML = `
     <header class="top"><button class="back" id="cancel">ביטול</button>
-      <h1 class="small">${existing ? 'עריכת מתכון' : 'מתכון חדש'}</h1><span style="width:40px"></span></header>
+      <h1 class="small">${existing ? 'עריכת מתכון' : 'מתכון חדש'}</h1>
+      <button class="btn save-top" type="submit" form="f">💾 שמירה</button></header>
     ${restored ? '<p class="restored">✏️ ממשיכים מאיפה שהפסקת</p>' : ''}
     <form class="form" id="f">
       <div class="photo" id="photoBox"></div>
@@ -490,7 +491,6 @@ function viewEdit(id, folderId) {
         <input type="text" name="link" inputmode="url" autocomplete="off" autocapitalize="off" dir="ltr" value="${esc(r.link || '')}" placeholder="https://www.instagram.com/…"></label>
       <label class="field">הערות <span class="help">לא חובה</span>
         <textarea name="notes" rows="3" placeholder="בפעם הבאה פחות סוכר…">${esc(r.notes)}</textarea></label>
-      <button class="btn" type="submit">💾 שמירה</button>
     </form>`;
   const form = app.querySelector('#f');
   app.querySelector('#cancel').onclick = () => { clearDraft(); goBack(); };
@@ -643,6 +643,31 @@ function viewSettings() {
   };
 }
 
+/* ---------- Remember where she was ----------
+   When she switches to Google / WhatsApp, Android sometimes closes the app in the background,
+   and reopening it would start from the home page. So we remember the page, the scroll position
+   and which folders were open, and go back there when the app restarts. */
+const PLACE_KEY = 'lastPlace';
+const PLACE_MAX_AGE = 6 * 3600e3; // after 6 hours away, just start from the home page
+function rememberPlace() {
+  try {
+    localStorage.setItem(PLACE_KEY, JSON.stringify({
+      hash: location.hash || '#/', y: Math.round(window.scrollY), open: [...openFolders], at: Date.now(),
+    }));
+  } catch {}
+}
+function restorePlace() {
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(PLACE_KEY) || 'null'); } catch {}
+  if (!p || Date.now() - p.at > PLACE_MAX_AGE) return null;
+  (p.open || []).forEach(id => openFolders.add(id));
+  const startedFresh = !location.hash || location.hash === '#/';
+  if (startedFresh && p.hash && p.hash !== '#/') history.replaceState(null, '', p.hash);
+  return location.hash === p.hash || (startedFresh && p.hash === '#/') ? p : null;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') rememberPlace(); });
+window.addEventListener('pagehide', rememberPlace);
+
 /* ---------- Start ---------- */
 (async () => {
   db = await openDB();
@@ -650,8 +675,11 @@ function viewSettings() {
   await loadCats();
   await refresh();
   await migrateRecipes();
+  const place = restorePlace();
   window.addEventListener('hashchange', route);
   route();
+  // scroll back to where she was (after the page and its text boxes have their full size)
+  if (place && place.y) setTimeout(() => window.scrollTo(0, place.y), 60);
   setupUpdates();
 })();
 

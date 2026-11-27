@@ -71,7 +71,7 @@ function depthFirst(pid = null, depth = 0, out = []) {
 async function loadCats() {
   const stored = (await metaGet('categories')) || DEFAULT_CATS;
   // older versions stored {name, emoji} without ids
-  cats = stored.map(c => ({ id: c.id || uid(), name: c.name, emoji: c.emoji || '📁', parent: c.parent || null }));
+  cats = stored.map(c => ({ id: c.id || uid(), name: c.name, emoji: c.emoji || '📁', parent: c.parent || null, pinned: !!c.pinned }));
   await saveCats();
 }
 const saveCats = () => metaPut('categories', cats);
@@ -189,29 +189,66 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------- Home ---------- */
-const ui = { q: '', cat: 'all' };   // cat: 'all' | 'fav' | 'none' | folder id
+const ui = { q: '', cat: 'all' };   // cat: 'all' | id of a quick-access folder being shown
+
+/* Choose which folders appear as quick-access tiles on the home screen */
+function pickPinned() {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'emoji-dlg pin-dlg';
+    const list = depthFirst();
+    d.innerHTML = `<div class="emoji-inner"><h3>גישה מהירה</h3>
+      <p class="muted center">סמני תיקיות שיופיעו במסך הראשי</p>
+      <div class="pin-list">${list.map(({ c, depth }) => `
+        <button type="button" class="pin-item ${c.pinned ? 'on' : ''}" data-id="${c.id}" style="padding-inline-start:${12 + depth * 24}px">
+          <span>${c.emoji} ${esc(c.name)}</span><span class="pin-check">${c.pinned ? '✔' : ''}</span></button>`).join('')
+        || '<p class="muted center">עוד אין תיקיות. אפשר ליצור אותן ב"כל התיקיות".</p>'}</div>
+      <button type="button" class="btn wide" data-done>סיום</button></div>`;
+    const done = () => { d.close(); d.remove(); resolve(); };
+    d.oncancel = e => { e.preventDefault(); done(); };
+    d.onclick = async ev => {
+      const b = ev.target.closest('button');
+      if (!b) { if (ev.target === d) done(); return; }
+      if ('done' in b.dataset) return done();
+      const c = catById(b.dataset.id);
+      c.pinned = !c.pinned;
+      b.classList.toggle('on', c.pinned);
+      b.querySelector('.pin-check').textContent = c.pinned ? '✔' : '';
+      await saveCats();
+    };
+    document.body.appendChild(d);
+    d.showModal();
+  });
+}
 
 function viewHome() {
-  const chips = [{ key: 'all', label: 'הכל' }, { key: 'fav', label: '❤️ מועדפים' },
-    ...childrenOf(null).map(c => ({ key: c.id, label: `${c.emoji} ${c.name}` })),
-    ...(recipes.some(inNoFolder) ? [{ key: 'none', label: NO_CAT }] : [])];
-  if (!chips.some(c => c.key === ui.cat)) ui.cat = 'all';
+  const pinned = cats.filter(c => c.pinned);
+  if (ui.cat !== 'all' && !pinned.some(c => c.id === ui.cat)) ui.cat = 'all';
+  const shown = catById(ui.cat);
   app.innerHTML = `
     <header class="top"><h1>המתכונים של אמא</h1>
-      <span class="top-tools"><a class="icon-btn" href="#/tree" aria-label="תיקיות">🗂️</a><a class="icon-btn" href="#/settings" aria-label="גיבוי">⚙️</a></span></header>
+      <a class="icon-btn" href="#/settings" aria-label="גיבוי">⚙️</a></header>
     ${backupReminder()}
     <div class="search"><input id="q" type="search" placeholder="חיפוש לפי שם או מצרך…" value="${esc(ui.q)}"></div>
-    <nav class="chips">${chips.map(c =>
-      `<button class="chip ${c.key === ui.cat ? 'on' : ''}" data-cat="${c.key}">${esc(c.label)}</button>`).join('')}
-      <a class="chip edit" href="#/tree">🗂️ כל התיקיות</a></nav>
+    <nav class="quick">
+      <a class="tile" href="#/tree"><span class="t-emoji">🗂️</span><span class="t-name">כל התיקיות</span></a>
+      ${pinned.map(c => `<button class="tile ${c.id === ui.cat ? 'on' : ''}" data-cat="${c.id}">
+        <span class="t-emoji">${c.emoji}</span><span class="t-name">${esc(c.name)}</span></button>`).join('')}
+      <button class="tile add" id="pinEdit" aria-label="הוספת תיקייה לגישה מהירה">
+        <span class="t-emoji">＋</span><span class="t-name">${pinned.length ? 'עריכה' : 'גישה מהירה'}</span></button>
+    </nav>
+    ${shown ? `<div class="filter-bar"><span>${shown.emoji} <b>${esc(catPath(shown.id))}</b></span>
+      <button class="later" id="clearFilter">✕ הצגת כל המתכונים</button></div>` : ''}
     <main id="list" class="grid"></main>
-    <a class="fab" href="#/new">＋ מתכון חדש</a>`;
+    <a class="fab" href="#/new${shown ? '/' + shown.id : ''}">＋ מתכון חדש</a>`;
   app.querySelector('#q').addEventListener('input', e => { ui.q = e.target.value; renderList(); });
-  app.querySelectorAll('button.chip').forEach(b => b.onclick = () => {
-    ui.cat = b.dataset.cat;
-    app.querySelectorAll('button.chip').forEach(x => x.classList.toggle('on', x === b));
-    renderList();
+  app.querySelectorAll('button.tile[data-cat]').forEach(b => b.onclick = () => {
+    ui.cat = ui.cat === b.dataset.cat ? 'all' : b.dataset.cat; // tap again to go back to everything
+    viewHome();
   });
+  app.querySelector('#pinEdit').onclick = async () => { await pickPinned(); viewHome(); };
+  const clear = app.querySelector('#clearFilter');
+  if (clear) clear.onclick = () => { ui.cat = 'all'; viewHome(); };
   const remind = app.querySelector('#remind');
   if (remind) {
     app.querySelector('#remindNow').onclick = async () => { if (await doBackup()) remind.remove(); };
@@ -227,9 +264,9 @@ function renderList() {
     return;
   }
   const q = ui.q.trim().toLowerCase();
-  const inFolder = ['all', 'fav', 'none'].includes(ui.cat) ? null : descendantIds(ui.cat); // folder + everything inside
+  const inFolder = ui.cat === 'all' ? null : descendantIds(ui.cat); // folder + everything inside it
   const list = recipes.filter(r =>
-    (ui.cat === 'all' || (ui.cat === 'fav' ? r.favorite : ui.cat === 'none' ? inNoFolder(r) : inFolder.has(r.catId))) &&
+    (!inFolder || inFolder.has(r.catId)) &&
     (!q || `${r.title} ${r.ingredients} ${r.notes || ''}`.toLowerCase().includes(q)));
   if (!list.length) { el.innerHTML = `<div class="empty"><p>לא נמצאו מתכונים.</p></div>`; return; }
   el.innerHTML = list.map(r => `
@@ -469,7 +506,7 @@ function viewSettings() {
       if (!Array.isArray(list)) throw new Error('bad');
       if (Array.isArray(j.categories)) {
         for (const c of j.categories) if (c && c.name && !(c.id && catById(c.id))) {
-          cats.push({ id: c.id || uid(), name: c.name, emoji: c.emoji || '📁', parent: c.parent || null });
+          cats.push({ id: c.id || uid(), name: c.name, emoji: c.emoji || '📁', parent: c.parent || null, pinned: !!c.pinned });
         }
         await saveCats();
       }

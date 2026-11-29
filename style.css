@@ -103,6 +103,27 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .link-btn { display: flex; width: fit-content; max-width: 100%; margin-top: 14px; padding: 12px 18px; overflow-wrap: anywhere; }
 @media (min-width: 900px) { .body-text, .notes { max-width: 820px; } }
 
+/* Recipe text editor */
+.toolbar {
+  display: flex; flex-wrap: wrap; gap: 6px; position: sticky; top: 62px; z-index: 4;
+  background: var(--bg); padding: 6px 0; font-weight: 400;
+}
+.toolbar button {
+  min-width: 44px; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); cursor: pointer; font-size: .95rem;
+}
+.toolbar button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.editor {
+  position: relative; min-height: 320px; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+  background: var(--card); font-weight: 400; line-height: 1.7; outline: none; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.editor:focus { border-color: var(--accent); }
+.editor.is-empty::before { content: attr(data-placeholder); color: var(--muted); position: absolute; pointer-events: none; }
+.editor h3, .rich h3 { font-size: 1.05rem; color: var(--accent); margin: .5em 0 .2em; }
+.editor ul, .editor ol, .rich ul, .rich ol { margin: .2em 0; padding-inline-start: 1.4em; }
+.rich div:empty, .rich div:has(> br:only-child) { height: .7em; }
+.rich h3:first-child { margin-top: 0; }
+
 /* Buttons */
 .btn.save-top { flex: none; padding: 10px 20px; }
 .btn {
@@ -183,6 +204,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #results[hidden], #treeWrap[hidden] { display: none; }
 .f-empty { color: var(--muted); font-size: .85rem; padding: 4px 2px; }
 .f-add { color: var(--accent); font-size: .9rem; font-weight: 600; padding: 6px 2px; }
+
+/* Folder picker (move a folder) */
+.pin-list { display: flex; flex-direction: column; gap: 4px; max-height: 55vh; overflow-y: auto; margin-bottom: 10px; }
+.pin-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--bg);
+  border: 1px solid transparent; border-radius: 10px; padding: 12px; cursor: pointer; text-align: start;
+}
+.pin-item.on { border-color: var(--accent); background: var(--soft); font-weight: 600; }
+.f-tools button:disabled { opacity: .25; cursor: default; }
 
 /* Emoji picker */
 .emoji-dlg { border: 0; border-radius: 20px; padding: 0; width: min(92vw, 460px); max-width: none; background: var(--card); }

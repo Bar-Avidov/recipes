@@ -96,12 +96,18 @@ async function migrateRecipes() {
       changed = true;
     }
     // 2) separate "ingredients" + "steps" boxes → one "ingredients and method" box
-    if (r.body === undefined) {
+    if (r.body === undefined && r.html === undefined) {
       const parts = [];
       if ((r.ingredients || '').trim()) parts.push('מצרכים:\n' + r.ingredients.trim());
       if ((r.steps || '').trim()) parts.push('אופן ההכנה:\n' + r.steps.trim());
       r.body = parts.join('\n\n');
       delete r.ingredients; delete r.steps;
+      changed = true;
+    }
+    // 3) plain text → formatted text (bold / underline…)
+    if (r.html === undefined) {
+      r.html = textToHtml(r.body);
+      delete r.body;
       changed = true;
     }
     if (changed) await dbPut(r);
@@ -130,14 +136,101 @@ function linkLabel(href) {
   return `🔗 פתיחת הקישור (${host})`;
 }
 
-/* Show the free-text recipe nicely: a line ending with ":" becomes a small heading */
-function bodyHTML(text) {
+/* ---------- Formatted recipe text ----------
+   Stored as a small, safe subset of HTML: bold, italic, underline, headings, lists, line breaks.
+   Anything else (colours, fonts, links, scripts…) is stripped — also from text pasted from Word / ChatGPT. */
+const RICH_TAGS = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', BR: 'br', DIV: 'div', P: 'div',
+  H1: 'h3', H2: 'h3', H3: 'h3', H4: 'h3', H5: 'h3', H6: 'h3', UL: 'ul', OL: 'ol', LI: 'li' };
+const RICH_DROP = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'IMG', 'SVG', 'META', 'LINK', 'TITLE', 'HEAD',
+  'NOSCRIPT', 'TEMPLATE', 'VIDEO', 'AUDIO', 'CANVAS', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'FORM']);
+function sanitizeHtml(html) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = String(html || '');
+  const out = document.createElement('div');
+  const walk = (node, parent) => {
+    for (const n of [...node.childNodes]) {
+      if (n.nodeType === 3) { parent.appendChild(document.createTextNode(n.nodeValue)); continue; }
+      if (n.nodeType !== 1 || RICH_DROP.has(n.tagName)) continue;
+      let tag = RICH_TAGS[n.tagName];
+      const st = n.style || {};
+      if (tag === 'b' && st.fontWeight === 'normal') tag = null;           // Google Docs wraps everything in <b style="font-weight:normal">
+      if (!tag && (st.fontWeight === 'bold' || +st.fontWeight >= 600)) tag = 'b';   // Word / Docs bold
+      else if (!tag && /underline/.test(st.textDecoration || st.textDecorationLine || '')) tag = 'u';
+      if (tag) { const el = document.createElement(tag); parent.appendChild(el); walk(n, el); }
+      else walk(n, parent);
+    }
+  };
+  walk(tpl.content, out);
+  return out.innerHTML;
+}
+// Old plain text → formatted text. A short line ending with ":" becomes a heading (as before).
+function textToHtml(text) {
   return String(text || '').split('\n').map(l => {
     const t = l.trim();
-    if (!t) return '<div class="b-gap"></div>';
-    if (/[:：]$/.test(t) && t.length <= 40) return `<h3 class="b-head">${esc(t.replace(/[:：]$/, ''))}</h3>`;
-    return `<p class="b-line">${esc(t)}</p>`;
+    if (!t) return '<div><br></div>';
+    if (/[:：]$/.test(t) && t.length <= 40) return `<h3>${esc(t)}</h3>`;
+    return `<div>${esc(t)}</div>`;
   }).join('');
+}
+// Formatted text → plain text (for search and sharing). With marks=true, bold becomes *bold* (WhatsApp style).
+function htmlToText(html, marks = false) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = sanitizeHtml(html);
+  let out = '';
+  const walk = node => {
+    for (const n of node.childNodes) {
+      if (n.nodeType === 3) { out += n.nodeValue; continue; }
+      const t = n.tagName;
+      if (t === 'BR') { out += '\n'; continue; }
+      const block = ['DIV', 'H3', 'LI', 'UL', 'OL'].includes(t);
+      if (block && out && !out.endsWith('\n')) out += '\n';
+      if (t === 'LI') out += '• ';
+      const star = marks && (t === 'B' || t === 'H3') && n.textContent.trim();
+      if (star) out += (out && !/\s$/.test(out) ? ' ' : '') + '*';   // WhatsApp needs a space before *bold*
+      walk(n);
+      if (star) out += '*';
+      if (block && !out.endsWith('\n')) out += '\n';
+    }
+  };
+  walk(tpl.content);
+  return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/* Folder order = their order in the list. Moving swaps with the neighbour in the same folder. */
+const isFirst = c => childrenOf(c.parent)[0] === c;
+const isLast = c => { const s = childrenOf(c.parent); return s[s.length - 1] === c; };
+function moveAmongSiblings(c, dir) {
+  const sibs = childrenOf(c.parent), other = sibs[sibs.indexOf(c) + dir];
+  if (!other) return;
+  const i = cats.indexOf(c), j = cats.indexOf(other);
+  [cats[i], cats[j]] = [cats[j], cats[i]];
+}
+
+/* Choose where to move a folder: the top level, or any folder that isn't the folder itself or inside it */
+function pickFolder(moving) {
+  return new Promise(resolve => {
+    const banned = descendantIds(moving.id);
+    const d = document.createElement('dialog');
+    d.className = 'emoji-dlg pin-dlg';
+    d.innerHTML = `<div class="emoji-inner"><h3>להעביר את "${esc(moving.name)}" אל…</h3>
+      <div class="pin-list">
+        <button type="button" class="pin-item ${!moving.parent ? 'on' : ''}" data-dest=""><span>🏠 הרמה הראשית</span></button>
+        ${depthFirst().filter(({ c }) => !banned.has(c.id)).map(({ c, depth }) => `
+          <button type="button" class="pin-item ${c.id === moving.parent ? 'on' : ''}" data-dest="${c.id}" style="padding-inline-start:${12 + (depth + 1) * 24}px">
+            <span>${c.emoji} ${esc(c.name)}</span></button>`).join('')}
+      </div>
+      <button type="button" class="btn secondary wide" data-cancel>ביטול</button></div>`;
+    const done = v => { d.close(); d.remove(); resolve(v); };
+    d.oncancel = e => { e.preventDefault(); done(undefined); };
+    d.onclick = ev => {
+      const b = ev.target.closest('button');
+      if (!b) { if (ev.target === d) done(undefined); return; }
+      if ('cancel' in b.dataset) return done(undefined);
+      done(b.dataset.dest || null);
+    };
+    document.body.appendChild(d);
+    d.showModal();
+  });
 }
 
 function askFolderName(parent, current = '', exceptId = null) {
@@ -183,6 +276,7 @@ function route() {
   const [, page, id] = (location.hash.slice(1) || '/').split('/');
   window.scrollTo(0, 0);
   document.onpaste = null;
+  document.onselectionchange = null;
   keepAwake(page === 'r');
   if (page === 'r') return viewRecipe(id);
   if (page === 'edit') return viewEdit(id);
@@ -292,7 +386,7 @@ function showSearchOrTree() {
   wrap.hidden = !!q;
   results.hidden = !q;
   if (!q) { results.innerHTML = ''; return; }
-  const list = recipes.filter(r => `${r.title} ${r.body || ''} ${r.notes || ''}`.toLowerCase().includes(q));
+  const list = recipes.filter(r => `${r.title} ${htmlToText(r.html)} ${r.notes || ''}`.toLowerCase().includes(q));
   results.innerHTML = list.length ? list.map(r => `
     <a class="card" href="#/r/${r.id}">
       ${r.image ? `<img src="${r.image}" alt="" loading="lazy" ${posStyle(r)}>` : `<div class="ph">${emojiOf(r.catId)}</div>`}
@@ -318,6 +412,9 @@ function renderTree(wrap) {
           <span class="f-name">${esc(c.name)}</span>
           <span class="f-count">${deepCount(c.id)}</span>
           ${treeEdit ? `<span class="f-tools">
+            <button type="button" data-up="${c.id}" aria-label="להזיז למעלה" ${isFirst(c) ? 'disabled' : ''}>⬆️</button>
+            <button type="button" data-down="${c.id}" aria-label="להזיז למטה" ${isLast(c) ? 'disabled' : ''}>⬇️</button>
+            <button type="button" data-move="${c.id}" aria-label="העברה לתיקייה אחרת">↪️</button>
             <button type="button" data-sub="${c.id}" aria-label="תיקייה בתוכה">＋📁</button>
             <button type="button" data-rename="${c.id}" aria-label="שינוי שם">✏️</button>
             <button type="button" data-del="${c.id}" aria-label="מחיקה">🗑</button></span>` : ''}
@@ -333,7 +430,7 @@ function renderTree(wrap) {
   const loose = recipes.filter(inNoFolder);
 
   wrap.innerHTML = `
-    ${treeEdit ? '<p class="muted center">לחיצה על הסמל משנה אותו · ＋📁 מוסיף תיקייה בתוך תיקייה</p>' : ''}
+    ${treeEdit ? '<p class="muted center">⬆️⬇️ שינוי הסדר · ↪️ העברה לתיקייה אחרת · ＋📁 תיקייה בתוכה · לחיצה על הסמל משנה אותו</p>' : ''}
     <div class="tree" id="tree">
       ${childrenOf(null).map(folderHTML).join('')}
       ${loose.length ? `<details class="folder" data-id="none" ${openFolders.has('none') ? 'open' : ''}>
@@ -354,7 +451,18 @@ function renderTree(wrap) {
     if (!b) return;
     e.preventDefault(); // don't open/close the folder when a tool button is pressed
     const ds = b.dataset;
-    if (ds.sub) {
+    if (ds.up || ds.down) {
+      moveAmongSiblings(catById(ds.up || ds.down), ds.up ? -1 : 1);
+      await saveCats(); viewHome();
+    } else if (ds.move) {
+      const c = catById(ds.move);
+      const dest = await pickFolder(c);
+      if (dest === undefined || dest === (c.parent || null)) return;
+      c.parent = dest;
+      cats.splice(cats.indexOf(c), 1); cats.push(c);   // goes to the end of its new folder
+      if (dest) openFolders.add(dest);
+      await saveCats(); viewHome();
+    } else if (ds.sub) {
       const c = await addFolder(ds.sub);
       if (c) { openFolders.add(ds.sub); viewHome(); }
     } else if (ds.rename) {
@@ -397,7 +505,7 @@ function viewRecipe(id) {
       <h1>${esc(r.title)}</h1>
       ${catById(r.catId) ? `<span class="tag">${emojiOf(r.catId)} ${esc(catPath(r.catId))}</span>` : ''}
       ${link ? `<a class="btn link-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(link))}</a>` : ''}
-      ${(r.body || '').trim() ? `<h2>מצרכים ואופן הכנה</h2><div class="body-text">${bodyHTML(r.body)}</div>` : ''}
+      ${htmlToText(r.html).trim() ? `<h2>מצרכים ואופן הכנה</h2><div class="body-text rich">${sanitizeHtml(r.html)}</div>` : ''}
       ${r.notes ? `<h2>הערות</h2><p class="notes">${esc(r.notes)}</p>` : ''}
       <div class="actions">
         <button class="btn danger" id="del">🗑 מחיקת המתכון</button>
@@ -420,7 +528,8 @@ function viewRecipe(id) {
 /* ---------- Share a recipe (WhatsApp, email…) through the tablet's own share menu ---------- */
 function recipeText(r) {
   const parts = [`🍽️ ${r.title}`];
-  if ((r.body || '').trim()) parts.push(r.body.trim());
+  const body = htmlToText(r.html, true);
+  if (body) parts.push(body);
   if ((r.notes || '').trim()) parts.push('הערות:\n' + r.notes.trim());
   const link = cleanLink(r.link);
   if (link) parts.push('🔗 ' + link);
@@ -461,6 +570,62 @@ async function resizeImage(file, max = 1200) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/* ---------- Recipe text editor: bold / underline / italic / heading / list ---------- */
+function setupEditor(editor, toolbar) {
+  try { document.execCommand('styleWithCSS', false, false); } catch {}   // use <b>/<u> tags, not inline styles
+  const markEmpty = () => editor.classList.toggle('is-empty', !editor.textContent.trim() && !editor.querySelector('li'));
+  markEmpty();
+  editor.addEventListener('input', markEmpty);
+
+  // Remember the selection, because tapping a toolbar button takes the focus away from the text
+  let saved = null;
+  const refreshButtons = () => {
+    for (const b of toolbar.querySelectorAll('[data-cmd]')) {
+      const cmd = b.dataset.cmd;
+      let on = false;
+      try {
+        if (cmd === 'heading') on = /^h3$/i.test(document.queryCommandValue('formatBlock'));
+        else if (cmd !== 'clear') on = document.queryCommandState(cmd);
+      } catch {}
+      b.classList.toggle('on', on);
+    }
+  };
+  document.onselectionchange = () => {
+    const s = getSelection();
+    if (s.rangeCount && editor.contains(s.anchorNode)) { saved = s.getRangeAt(0).cloneRange(); refreshButtons(); }
+  };
+  toolbar.addEventListener('pointerdown', e => { if (e.target.closest('button')) e.preventDefault(); });
+  toolbar.onclick = e => {
+    const b = e.target.closest('button[data-cmd]');
+    if (!b) return;
+    editor.focus();
+    if (saved) { const s = getSelection(); s.removeAllRanges(); s.addRange(saved); }
+    const cmd = b.dataset.cmd;
+    if (cmd === 'heading') {
+      const isHeading = /^h3$/i.test(document.queryCommandValue('formatBlock'));
+      document.execCommand('formatBlock', false, isHeading ? 'div' : 'h3');
+    } else if (cmd === 'clear') {
+      document.execCommand('removeFormat');
+      document.execCommand('formatBlock', false, 'div');
+    } else {
+      document.execCommand(cmd);
+    }
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    refreshButtons();
+  };
+
+  // Pasting from Word / ChatGPT / websites: keep bold, underline, headings and lists — drop everything else
+  editor.addEventListener('paste', e => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const html = cd.getData('text/html'), text = cd.getData('text/plain');
+    if (!html && !text) return;          // probably a picture — the page's picture paste handles it
+    e.preventDefault(); e.stopPropagation();
+    if (html) document.execCommand('insertHTML', false, sanitizeHtml(html));
+    else document.execCommand('insertText', false, text);
+  });
+}
+
 /* ---------- Draft: keep what she typed if she leaves the app (e.g. to Google) ---------- */
 const DRAFT_KEY = 'recipeDraft';
 function loadDraft() {
@@ -491,12 +656,15 @@ function viewEdit(id, folderId) {
   const existing = id ? recipes.find(x => x.id === id) : null;
   if (id && !existing) { location.hash = '#/'; return; }
   // Work on a copy, so nothing changes until she presses "save"
-  const r = existing ? { ...existing } : { id: uid(), title: '', catId: catById(folderId) ? folderId : '', body: '', link: '', notes: '', image: '', favorite: false, created: Date.now() };
+  const r = existing ? { ...existing } : { id: uid(), title: '', catId: catById(folderId) ? folderId : '', html: '', link: '', notes: '', image: '', favorite: false, created: Date.now() };
 
   // Unsaved work from before (she went to Google / the app was closed)? Continue from there.
   const draft = loadDraft();
   const restored = draft && (existing ? draft.id === r.id : draft.isNew);
-  if (restored) Object.assign(r, draft.data, { id: draft.id });
+  if (restored) {
+    Object.assign(r, draft.data, { id: draft.id });
+    if (r.html === undefined && draft.data.body !== undefined) r.html = textToHtml(draft.data.body); // draft from an older version
+  }
   let image = r.image;
   let pos = posOf(r);
   let adjusting = false;
@@ -518,19 +686,30 @@ function viewEdit(id, folderId) {
         <input type="text" name="title" required value="${esc(r.title)}" placeholder="למשל: עוגת שמרים של סבתא"></label>
       <label class="field">תיקייה
         <select name="catId"></select></label>
-      <label class="field">מצרכים ואופן הכנה
-        <textarea name="body" rows="14" placeholder="הכנס מתכון">${esc(r.body)}</textarea></label>
+      <div class="field">מצרכים ואופן הכנה
+        <div class="toolbar" id="toolbar">
+          <button type="button" data-cmd="bold" title="מודגש"><b>B</b></button>
+          <button type="button" data-cmd="underline" title="קו תחתון"><u>U</u></button>
+          <button type="button" data-cmd="italic" title="נטוי"><i>I</i></button>
+          <button type="button" data-cmd="heading" title="כותרת">כותרת</button>
+          <button type="button" data-cmd="insertUnorderedList" title="רשימה">• רשימה</button>
+          <button type="button" data-cmd="clear" title="ביטול עיצוב">ביטול עיצוב</button>
+        </div>
+        <div class="editor" id="editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="הכנס מתכון">${sanitizeHtml(r.html)}</div>
+      </div>
       <label class="field">קישור <span class="help">לא חובה · אתר, אינסטגרם, יוטיוב…</span>
         <input type="text" name="link" inputmode="url" autocomplete="off" autocapitalize="off" dir="ltr" value="${esc(r.link || '')}" placeholder="https://www.instagram.com/…"></label>
       <label class="field">הערות <span class="help">לא חובה</span>
         <textarea name="notes" rows="3" placeholder="בפעם הבאה פחות סוכר…">${esc(r.notes)}</textarea></label>
     </form>`;
   const form = app.querySelector('#f');
+  const editor = app.querySelector('#editor');
+  setupEditor(editor, app.querySelector('#toolbar'));
   app.querySelector('#cancel').onclick = () => { clearDraft(); goBack(); };
 
   const formData = () => {
     const f = new FormData(form);
-    return { title: f.get('title'), catId: f.get('catId') === '__new__' ? '' : f.get('catId'), body: f.get('body'), link: f.get('link'), notes: f.get('notes'), image, imagePos: pos };
+    return { title: f.get('title'), catId: f.get('catId') === '__new__' ? '' : f.get('catId'), html: sanitizeHtml(editor.innerHTML), link: f.get('link'), notes: f.get('notes'), image, imagePos: pos };
   };
   const keepDraft = () => saveDraft({ id: r.id, isNew: !existing, data: formData() });
   form.addEventListener('input', keepDraft);
@@ -633,7 +812,7 @@ function viewEdit(id, folderId) {
     const d = formData();
     const link = cleanLink(d.link);
     if (d.link.trim() && !link) { alert('הקישור לא נראה תקין. אפשר להעתיק אותו שוב מהאתר או מאינסטגרם.'); return; }
-    Object.assign(r, { title: d.title.trim(), catId: d.catId, body: d.body, link, notes: d.notes.trim(), image, imagePos: image ? pos : '', updated: Date.now() });
+    Object.assign(r, { title: d.title.trim(), catId: d.catId, html: d.html, link, notes: d.notes.trim(), image, imagePos: image ? pos : '', updated: Date.now() });
     if (!r.title) return;
     await dbPut(r); await refresh();
     clearDraft();
@@ -685,7 +864,7 @@ const PLACE_MAX_AGE = 6 * 3600e3; // after 6 hours away, just start from the hom
 function rememberPlace() {
   try {
     localStorage.setItem(PLACE_KEY, JSON.stringify({
-      hash: location.hash || '#/', y: Math.round(window.scrollY), open: [...openFolders], at: Date.now(),
+      hash: location.hash || '#/', y: Math.round(window.scrollY), at: Date.now(),
     }));
   } catch {}
 }
@@ -693,7 +872,6 @@ function restorePlace() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem(PLACE_KEY) || 'null'); } catch {}
   if (!p || Date.now() - p.at > PLACE_MAX_AGE) return null;
-  (p.open || []).forEach(id => openFolders.add(id));
   const startedFresh = !location.hash || location.hash === '#/';
   if (startedFresh && p.hash && p.hash !== '#/') history.replaceState(null, '', p.hash);
   return location.hash === p.hash || (startedFresh && p.hash === '#/') ? p : null;

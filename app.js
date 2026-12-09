@@ -823,6 +823,10 @@ function viewEdit(id, folderId) {
   const form = app.querySelector('#f');
   const editor = app.querySelector('#editor');
   setupEditor(editor, app.querySelector('#toolbar'));
+  // pin the formatting bar right under the header, using the header's real height
+  const header = app.querySelector('header.top');
+  const setHeaderH = () => document.documentElement.style.setProperty('--header-h', header.offsetHeight + 'px');
+  setHeaderH(); requestAnimationFrame(setHeaderH);
   app.querySelector('#cancel').onclick = () => { clearDraft(); goBack(); };
 
   const formData = () => {

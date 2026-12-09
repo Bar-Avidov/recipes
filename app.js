@@ -379,6 +379,123 @@ function draftNote() {
     <button class="btn" id="draftGo">להמשיך</button><button class="later" id="draftDrop">למחוק</button></div>`;
 }
 
+/* ---------- Move a recipe: long-press it, then drag it onto a folder ---------- */
+let dragBlockScroll = false;
+// While dragging, stop the page from scrolling under her finger (must be a non-passive listener)
+document.addEventListener('touchmove', e => { if (dragBlockScroll) e.preventDefault(); }, { passive: false });
+
+function enableRecipeDrag(tree) {
+  const HOLD_MS = 450, SLOP = 10;
+  let pending = null, drag = null, suppressClick = false;
+
+  // Long-press on a link normally opens Android's link menu / text selection — not here.
+  tree.addEventListener('contextmenu', e => { if (e.target.closest('.f-recipe')) e.preventDefault(); });
+  tree.addEventListener('dragstart', e => { if (e.target.closest('.f-recipe')) e.preventDefault(); }); // computer: no native link drag
+  tree.addEventListener('click', e => {
+    if (suppressClick && e.target.closest('.f-recipe')) { e.preventDefault(); e.stopPropagation(); }
+    suppressClick = false;
+  }, true);
+
+  tree.addEventListener('pointerdown', e => {
+    const link = e.target.closest('.f-recipe');
+    if (!link || e.button > 0) return;
+    pending = { link, x: e.clientX, y: e.clientY, id: e.pointerId,
+      timer: setTimeout(() => startDrag(), HOLD_MS) };
+  });
+
+  function startDrag() {
+    if (!pending) return;
+    const { link, x, y, id } = pending;
+    pending = null;
+    const r = recipes.find(x => x.id === link.dataset.rid);
+    if (!r) return;
+    const ghost = link.cloneNode(true);
+    ghost.className = 'f-recipe drag-ghost';
+    ghost.style.width = link.offsetWidth + 'px';
+    document.body.appendChild(ghost);
+    link.classList.add('dragging');
+    drag = { r, link, ghost, id, x, y, dx: link.getBoundingClientRect().left - x, dy: link.getBoundingClientRect().top - y,
+      target: undefined, hoverEl: null, hoverSince: 0, raf: 0 };
+    dragBlockScroll = true;
+    suppressClick = true;
+    try { tree.setPointerCapture(id); } catch {}
+    if (navigator.vibrate) navigator.vibrate(30);
+    moveGhost(x, y);
+    drag.raf = requestAnimationFrame(autoScroll);
+  }
+
+  function moveGhost(x, y) {
+    drag.x = x; drag.y = y;
+    drag.ghost.style.transform = `translate(${x + drag.dx}px, ${y + drag.dy}px)`;
+    // which folder is under the finger?
+    const el = document.elementFromPoint(x, y);
+    const summary = el && el.closest('.folder > summary');
+    const folder = summary && summary.parentElement;
+    if (drag.hoverEl !== summary) {
+      if (drag.hoverEl) drag.hoverEl.classList.remove('drop-here');
+      drag.hoverEl = summary; drag.hoverSince = Date.now();
+      if (summary) summary.classList.add('drop-here');
+    }
+    drag.target = folder ? (folder.dataset.id === 'none' ? '' : folder.dataset.id) : undefined;
+  }
+
+  // Scroll when the finger is near the top/bottom edge; open a closed folder she hovers over for a moment
+  function autoScroll() {
+    if (!drag) return;
+    const edge = 90, h = window.innerHeight;
+    if (drag.y < edge) window.scrollBy(0, -Math.ceil((edge - drag.y) / 6));
+    else if (drag.y > h - edge) window.scrollBy(0, Math.ceil((drag.y - (h - edge)) / 6));
+    const f = drag.hoverEl && drag.hoverEl.parentElement;
+    if (f && !f.open && Date.now() - drag.hoverSince > 700) { f.open = true; openFolders.add(f.dataset.id); }
+    moveGhost(drag.x, drag.y);
+    drag.raf = requestAnimationFrame(autoScroll);
+  }
+
+  tree.addEventListener('pointermove', e => {
+    if (pending && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > SLOP) {
+      clearTimeout(pending.timer); pending = null;          // she's scrolling, not long-pressing
+    }
+    if (drag && e.pointerId === drag.id) { e.preventDefault(); moveGhost(e.clientX, e.clientY); }
+  });
+
+  const finish = async (e, cancelled) => {
+    if (pending) { clearTimeout(pending.timer); pending = null; }
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    const d = drag; drag = null; dragBlockScroll = false;
+    setTimeout(() => { suppressClick = false; }, 400);   // only swallow the click that ends this drag, never her next tap
+    cancelAnimationFrame(d.raf);
+    d.ghost.remove(); d.link.classList.remove('dragging');
+    if (d.hoverEl) d.hoverEl.classList.remove('drop-here');
+    if (cancelled || d.target === undefined || d.target === (catById(d.r.catId) ? d.r.catId : '')) return;
+    await moveRecipeTo(d.r, d.target);
+  };
+  tree.addEventListener('pointerup', e => finish(e, false));
+  tree.addEventListener('pointercancel', e => finish(e, true));
+}
+
+async function moveRecipeTo(r, catId, undoable = true) {
+  const from = r.catId || '';
+  r.catId = catId; r.updated = Date.now();
+  await dbPut(r); await refresh();
+  if (catId) openFolders.add(catId);
+  viewHome();
+  if (undoable) {
+    const where = catId ? catPath(catId) : NO_CAT;
+    showToast(`✔️ "${r.title}" הועבר ל"${where}"`, 'ביטול', () => moveRecipeTo(recipes.find(x => x.id === r.id), from, false));
+  }
+}
+
+/* A small message at the bottom of the screen, with an optional button (e.g. "undo") */
+function showToast(text, actionLabel, action) {
+  document.querySelector('.toast')?.remove();
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.innerHTML = `<span>${esc(text)}</span>${actionLabel ? `<button type="button">${esc(actionLabel)}</button>` : ''}`;
+  if (actionLabel) t.querySelector('button').onclick = () => { t.remove(); action(); };
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 6000);
+}
+
 /* While she types in the search box, show matching recipes instead of the tree */
 function showSearchOrTree() {
   const q = ui.q.trim().toLowerCase();
@@ -399,7 +516,7 @@ function showSearchOrTree() {
 
 function renderTree(wrap) {
   const deepCount = id => { const ids = descendantIds(id); return recipes.filter(r => ids.has(r.catId)).length; };
-  const recipeLink = r => `<a class="f-recipe" href="#/r/${r.id}">
+  const recipeLink = r => `<a class="f-recipe" href="#/r/${r.id}" data-rid="${r.id}">
       ${r.image ? `<img src="${r.image}" alt="" loading="lazy" ${posStyle(r)}>` : '<span class="f-doc">📄</span>'}
       <span>${r.favorite ? '❤️ ' : ''}${esc(r.title)}</span></a>`;
   const folderHTML = c => {
@@ -430,7 +547,7 @@ function renderTree(wrap) {
   const loose = recipes.filter(inNoFolder);
 
   wrap.innerHTML = `
-    ${treeEdit ? '<p class="muted center">⬆️⬇️ שינוי הסדר · ↪️ העברה לתיקייה אחרת · ＋📁 תיקייה בתוכה · לחיצה על הסמל משנה אותו</p>' : ''}
+    ${treeEdit ? '<p class="muted center">⬆️⬇️ שינוי הסדר · ↪️ העברה לתיקייה אחרת · ＋📁 תיקייה בתוכה · לחיצה על הסמל משנה אותו<br>כדי להעביר מתכון: לחיצה ארוכה עליו, וגרירה לתיקייה</p>' : ''}
     <div class="tree" id="tree">
       ${childrenOf(null).map(folderHTML).join('')}
       ${loose.length ? `<details class="folder" data-id="none" ${openFolders.has('none') ? 'open' : ''}>
@@ -445,6 +562,7 @@ function renderTree(wrap) {
     d.open ? openFolders.add(d.dataset.id) : openFolders.delete(d.dataset.id);
   }));
   wrap.querySelector('#addRoot').onclick = async () => { if (await addFolder(null)) viewHome(); };
+  enableRecipeDrag(tree);
 
   tree.onclick = async e => {
     const b = e.target.closest('button');

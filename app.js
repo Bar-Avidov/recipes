@@ -141,6 +141,16 @@ function linkLabel(href) {
    Anything else (colours, fonts, links, scripts…) is stripped — also from text pasted from Word / ChatGPT. */
 const RICH_TAGS = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', BR: 'br', DIV: 'div', P: 'div',
   H1: 'h3', H2: 'h3', H3: 'h3', H4: 'h3', H5: 'h3', H6: 'h3', UL: 'ul', OL: 'ol', LI: 'li' };
+// Text colours and sizes she can choose (the only ones kept when saving)
+const TEXT_COLORS = [['#2d2a26', 'שחור'], ['#c0392b', 'אדום'], ['#d35400', 'כתום'], ['#b7950b', 'חרדל'],
+  ['#27ae60', 'ירוק'], ['#2a6fb0', 'כחול'], ['#8e44ad', 'סגול'], ['#8b5a2b', 'חום'], ['#7a6f64', 'אפור']];
+const TEXT_SIZES = [['2', 'קטן'], ['3', 'רגיל'], ['5', 'גדול'], ['6', 'גדול מאוד']];
+const COLOR_SET = new Set(TEXT_COLORS.map(c => c[0]).filter(c => c !== '#2d2a26'));
+const SIZE_SET = new Set(['2', '5', '6']);
+function rgbToHex(c) {
+  const m = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(c || '');
+  return m ? '#' + m.slice(1).map(v => (+v).toString(16).padStart(2, '0')).join('') : (c || '').toLowerCase();
+}
 const RICH_DROP = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'IMG', 'SVG', 'META', 'LINK', 'TITLE', 'HEAD',
   'NOSCRIPT', 'TEMPLATE', 'VIDEO', 'AUDIO', 'CANVAS', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'FORM']);
 function sanitizeHtml(html) {
@@ -151,6 +161,14 @@ function sanitizeHtml(html) {
     for (const n of [...node.childNodes]) {
       if (n.nodeType === 3) { parent.appendChild(document.createTextNode(n.nodeValue)); continue; }
       if (n.nodeType !== 1 || RICH_DROP.has(n.tagName)) continue;
+      if (n.tagName === 'FONT') {   // colour / size from the toolbar
+        const el = document.createElement('font');
+        const color = rgbToHex(n.getAttribute('color')), size = n.getAttribute('size');
+        if (COLOR_SET.has(color)) el.setAttribute('color', color);
+        if (SIZE_SET.has(size)) el.setAttribute('size', size);
+        if (el.attributes.length) { parent.appendChild(el); walk(n, el); } else walk(n, parent);
+        continue;
+      }
       let tag = RICH_TAGS[n.tagName];
       const st = n.style || {};
       if (tag === 'b' && st.fontWeight === 'normal') tag = null;           // Google Docs wraps everything in <b style="font-weight:normal">
@@ -714,11 +732,26 @@ function setupEditor(editor, toolbar) {
     if (s.rangeCount && editor.contains(s.anchorNode)) { saved = s.getRangeAt(0).cloneRange(); refreshButtons(); }
   };
   toolbar.addEventListener('pointerdown', e => { if (e.target.closest('button')) e.preventDefault(); });
+  const pops = [...toolbar.querySelectorAll('.tb-pop')];
+  const closePops = except => pops.forEach(p => { if (p !== except) p.hidden = true; });
   toolbar.onclick = e => {
-    const b = e.target.closest('button[data-cmd]');
+    const popBtn = e.target.closest('button[data-pop]');
+    if (popBtn) {   // open / close the row of colours or sizes
+      const pop = toolbar.querySelector(`[data-popfor="${popBtn.dataset.pop}"]`);
+      closePops(pop); pop.hidden = !pop.hidden;
+      return;
+    }
+    const b = e.target.closest('button[data-cmd], button[data-color], button[data-size]');
     if (!b) return;
     editor.focus();
     if (saved) { const s = getSelection(); s.removeAllRanges(); s.addRange(saved); }
+    if (b.dataset.color || b.dataset.size) {
+      if (b.dataset.color) document.execCommand('foreColor', false, b.dataset.color);
+      else document.execCommand('fontSize', false, b.dataset.size);
+      closePops();
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
     const cmd = b.dataset.cmd;
     if (cmd === 'heading') {
       const isHeading = /^h3$/i.test(document.queryCommandValue('formatBlock'));
@@ -813,7 +846,13 @@ function viewEdit(id, folderId) {
           <button type="button" data-cmd="heading" title="כותרת">כותרת</button>
           <button type="button" data-cmd="insertUnorderedList" title="רשימה עם נקודות">• נקודות</button>
           <button type="button" data-cmd="insertOrderedList" title="רשימה ממוספרת">1. מספרים</button>
+          <button type="button" data-pop="color" title="צבע טקסט">🎨 צבע</button>
+          <button type="button" data-pop="size" title="גודל טקסט">🔠 גודל</button>
           <button type="button" data-cmd="clear" title="ביטול עיצוב">ביטול עיצוב</button>
+          <div class="tb-pop" data-popfor="color" hidden>${TEXT_COLORS.map(([c, name]) =>
+            `<button type="button" class="swatch" data-color="${c}" title="${name}" aria-label="${name}" style="--sw:${c}"></button>`).join('')}</div>
+          <div class="tb-pop" data-popfor="size" hidden>${TEXT_SIZES.map(([sz, name]) =>
+            `<button type="button" data-size="${sz}"><font size="${sz}">${name}</font></button>`).join('')}</div>
         </div>
         <div class="editor" id="editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="הכנס מתכון">${sanitizeHtml(r.html)}</div>
       </div>

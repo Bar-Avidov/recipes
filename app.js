@@ -110,6 +110,14 @@ async function migrateRecipes() {
       delete r.body;
       changed = true;
     }
+    // 4) the "link" and "notes" boxes were removed: keep what was in them at the end of the recipe text
+    if (r.notes !== undefined || r.link !== undefined) {
+      const notes = (r.notes || '').trim(), link = (r.link || '').trim();
+      if (notes) r.html += '<div><br></div><h3>הערות:</h3>' + textToHtml(notes);
+      if (link) r.html += `<div>${esc(link)}</div>`;
+      delete r.notes; delete r.link;
+      changed = true;
+    }
     if (changed) await dbPut(r);
   }
   if (catsChanged) await saveCats();
@@ -119,22 +127,6 @@ async function migrateRecipes() {
 const posOf = r => (/^\d{1,3}(\.\d)?% \d{1,3}(\.\d)?%$/.test(r.imagePos || '') ? r.imagePos : '50% 50%');
 const posStyle = r => `style="object-position:${posOf(r)}"`;
 const clamp = v => Math.min(100, Math.max(0, v));
-
-/* Links: accept "www.instagram.com/…" too, but only ever open http(s) addresses */
-function cleanLink(s) {
-  s = (s || '').trim();
-  if (!s) return '';
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = 'https://' + s;
-  try { const u = new URL(s); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; }
-}
-function linkLabel(href) {
-  const host = new URL(href).hostname.replace(/^www\./, '');
-  if (/instagram\.com$/.test(host)) return '📸 פתיחה באינסטגרם';
-  if (/youtube\.com$|youtu\.be$/.test(host)) return '▶️ פתיחה ביוטיוב';
-  if (/facebook\.com$|fb\.watch$/.test(host)) return '👍 פתיחה בפייסבוק';
-  if (/tiktok\.com$/.test(host)) return '🎵 פתיחה בטיקטוק';
-  return `🔗 פתיחת הקישור (${host})`;
-}
 
 /* ---------- Formatted recipe text ----------
    Stored as a small, safe subset of HTML: bold, italic, underline, headings, lists, line breaks.
@@ -551,7 +543,7 @@ function showSearchOrTree() {
   wrap.hidden = !!q;
   results.hidden = !q;
   if (!q) { results.innerHTML = ''; return; }
-  const list = recipes.filter(r => `${r.title} ${htmlToText(r.html)} ${r.notes || ''}`.toLowerCase().includes(q));
+  const list = recipes.filter(r => `${r.title} ${htmlToText(r.html)}`.toLowerCase().includes(q));
   results.innerHTML = list.length ? list.map(r => `
     <a class="card" href="#/r/${r.id}">
       ${r.image ? `<img src="${r.image}" alt="" loading="lazy" ${posStyle(r)}>` : `<div class="ph">${emojiOf(r.catId)}</div>`}
@@ -659,7 +651,6 @@ function renderTree(wrap) {
 function viewRecipe(id) {
   const r = recipes.find(x => x.id === id);
   if (!r) { go('#/', true); return; }
-  const link = cleanLink(r.link);
   app.innerHTML = `
     <header class="top"><button class="back" id="back">→ חזרה</button>
       <span class="top-tools">
@@ -670,9 +661,7 @@ function viewRecipe(id) {
     <article class="recipe">
       <h1>${esc(r.title)}</h1>
       ${catById(r.catId) ? `<span class="tag">${emojiOf(r.catId)} ${esc(catPath(r.catId))}</span>` : ''}
-      ${link ? `<a class="btn link-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(link))}</a>` : ''}
       ${htmlToText(r.html).trim() ? `<div class="body-text rich">${sanitizeHtml(r.html)}</div>` : ''}
-      ${r.notes ? `<h2>הערות</h2><p class="notes">${esc(r.notes)}</p>` : ''}
       <div class="actions">
         <button class="btn danger" id="del">🗑 מחיקת המתכון</button>
       </div>
@@ -696,9 +685,6 @@ function recipeText(r) {
   const parts = [`🍽️ ${r.title}`];
   const body = htmlToText(r.html, true);
   if (body) parts.push(body);
-  if ((r.notes || '').trim()) parts.push('הערות:\n' + r.notes.trim());
-  const link = cleanLink(r.link);
-  if (link) parts.push('🔗 ' + link);
   return parts.join('\n\n');
 }
 async function shareRecipe(r) {
@@ -845,7 +831,7 @@ function viewEdit(id, folderId) {
   const existing = id ? recipes.find(x => x.id === id) : null;
   if (id && !existing) { go('#/', true); return; }
   // Work on a copy, so nothing changes until she presses "save"
-  const r = existing ? { ...existing } : { id: uid(), title: '', catId: catById(folderId) ? folderId : '', html: '', link: '', notes: '', image: '', favorite: false, created: Date.now() };
+  const r = existing ? { ...existing } : { id: uid(), title: '', catId: catById(folderId) ? folderId : '', html: '', image: '', favorite: false, created: Date.now() };
 
   // Unsaved work from before (she went to Google / the app was closed)? Continue from there.
   const draft = loadDraft();
@@ -893,10 +879,6 @@ function viewEdit(id, folderId) {
         </div>
         <div class="editor" id="editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="הכנס מתכון">${sanitizeHtml(r.html)}</div>
       </div>
-      <label class="field">קישור <span class="help">לא חובה · אתר, אינסטגרם, יוטיוב…</span>
-        <input type="text" name="link" inputmode="url" autocomplete="off" autocapitalize="off" dir="ltr" value="${esc(r.link || '')}"></label>
-      <label class="field">הערות <span class="help">לא חובה</span>
-        <textarea name="notes" rows="3">${esc(r.notes)}</textarea></label>
     </form>`;
   const form = app.querySelector('#f');
   const editor = app.querySelector('#editor');
@@ -909,7 +891,7 @@ function viewEdit(id, folderId) {
 
   const formData = () => {
     const f = new FormData(form);
-    return { title: f.get('title'), catId: f.get('catId') === '__new__' ? '' : f.get('catId'), html: sanitizeHtml(editor.innerHTML), link: f.get('link'), notes: f.get('notes'), image, imagePos: pos };
+    return { title: f.get('title'), catId: f.get('catId') === '__new__' ? '' : f.get('catId'), html: sanitizeHtml(editor.innerHTML), image, imagePos: pos };
   };
   const keepDraft = () => saveDraft({ id: r.id, isNew: !existing, data: formData() });
   form.addEventListener('input', keepDraft);
@@ -1010,9 +992,7 @@ function viewEdit(id, folderId) {
   form.onsubmit = async e => {
     e.preventDefault();
     const d = formData();
-    const link = cleanLink(d.link);
-    if (d.link.trim() && !link) { alert('הקישור לא נראה תקין. אפשר להעתיק אותו שוב מהאתר או מאינסטגרם.'); return; }
-    Object.assign(r, { title: d.title.trim(), catId: d.catId, html: d.html, link, notes: d.notes.trim(), image, imagePos: image ? pos : '', updated: Date.now() });
+    Object.assign(r, { title: d.title.trim(), catId: d.catId, html: d.html, image, imagePos: image ? pos : '', updated: Date.now() });
     if (!r.title) return;
     await dbPut(r); await refresh();
     clearDraft();

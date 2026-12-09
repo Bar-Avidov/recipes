@@ -291,9 +291,38 @@ function pickEmoji(current) {
 }
 
 /* ---------- Router ---------- */
+/* Navigation: we keep our own list of the screens she went through (like the browser's history),
+   so "Back" always returns to the screen she came from — never to the same page twice, never out of the app. */
+const navStack = [];          // e.g. ['#/', '#/r/abc', '#/edit/abc']
+const scrollMemo = {};        // where each screen was scrolled to, to come back to the same spot
+let navReplace = false;
+const curHash = () => (location.hash && location.hash !== '#' ? location.hash : '#/');
+function trackNav() {
+  const h = curHash(), prev = navStack[navStack.length - 1];
+  if (prev !== undefined) scrollMemo[prev] = window.scrollY;
+  let wentBack = false;
+  if (navStack.length > 1 && navStack[navStack.length - 2] === h) { navStack.pop(); wentBack = true; }   // Back (ours or Android's)
+  else if (navReplace && navStack.length) navStack[navStack.length - 1] = h;
+  else if (prev !== h) navStack.push(h);
+  navReplace = false;
+  return wentBack;
+}
+function go(hash, replace = false) {
+  if (curHash() === hash) return route();
+  if (replace) { navReplace = true; location.replace(hash); } else location.hash = hash;
+}
+// Go "up" to a screen: if it's the one she came from, step back to it; otherwise open it in place of this one
+function goUpTo(hash) {
+  if (navStack.length > 1 && navStack[navStack.length - 2] === hash) history.back();
+  else go(hash, true);
+}
+const goBack = (fallback = '#/') => (navStack.length > 1 ? history.back() : go(fallback, true));
+
 function route() {
-  const [, page, id] = (location.hash.slice(1) || '/').split('/');
+  const wentBack = trackNav();
+  const [, page, id] = (curHash().slice(1) || '/').split('/');
   window.scrollTo(0, 0);
+  if (wentBack && scrollMemo[curHash()]) setTimeout(() => window.scrollTo(0, scrollMemo[curHash()]), 30);
   document.onpaste = null;
   document.onselectionchange = null;
   document.body.classList.remove('text-editing');
@@ -304,7 +333,6 @@ function route() {
   if (page === 'settings') return viewSettings();
   return viewHome();
 }
-const goBack = () => (history.length > 1 ? history.back() : (location.hash = '#/'));
 
 /* ---------- Backup ---------- */
 const DAY = 864e5;
@@ -630,7 +658,7 @@ function renderTree(wrap) {
 /* ---------- Recipe ---------- */
 function viewRecipe(id) {
   const r = recipes.find(x => x.id === id);
-  if (!r) { location.hash = '#/'; return; }
+  if (!r) { go('#/', true); return; }
   const link = cleanLink(r.link);
   app.innerHTML = `
     <header class="top"><button class="back" id="back">→ חזרה</button>
@@ -649,7 +677,7 @@ function viewRecipe(id) {
         <button class="btn danger" id="del">🗑 מחיקת המתכון</button>
       </div>
     </article>`;
-  app.querySelector('#back').onclick = goBack;
+  app.querySelector('#back').onclick = () => goBack('#/');
   app.querySelector('#share').onclick = () => shareRecipe(r);
   app.querySelector('#fav').onclick = async e => {
     r.favorite = !r.favorite; r.updated = Date.now();
@@ -659,7 +687,7 @@ function viewRecipe(id) {
   app.querySelector('#del').onclick = async () => {
     if (!confirm(`למחוק את "${r.title}"? אי אפשר לבטל את זה.`)) return;
     await dbDelete(r.id); await refresh();
-    location.replace('#/');
+    goUpTo('#/');
   };
 }
 
@@ -815,7 +843,7 @@ const PASTE_HELP = 'לא מצאתי תמונה להדביק.\n\nבגוגל: לח
 
 function viewEdit(id, folderId) {
   const existing = id ? recipes.find(x => x.id === id) : null;
-  if (id && !existing) { location.hash = '#/'; return; }
+  if (id && !existing) { go('#/', true); return; }
   // Work on a copy, so nothing changes until she presses "save"
   const r = existing ? { ...existing } : { id: uid(), title: '', catId: catById(folderId) ? folderId : '', html: '', link: '', notes: '', image: '', favorite: false, created: Date.now() };
 
@@ -847,7 +875,7 @@ function viewEdit(id, folderId) {
         <input type="text" name="title" required value="${esc(r.title)}" placeholder="למשל: עוגת שמרים של סבתא"></label>
       <label class="field">תיקייה
         <select name="catId"></select></label>
-      <div class="field">מצרכים ואופן הכנה
+      <div class="field">
         <div class="toolbar" id="toolbar">
           <button type="button" data-cmd="bold" title="מודגש"><b>B</b></button>
           <button type="button" data-cmd="underline" title="קו תחתון"><u>U</u></button>
@@ -877,7 +905,7 @@ function viewEdit(id, folderId) {
   const header = app.querySelector('header.top');
   const setHeaderH = () => document.documentElement.style.setProperty('--header-h', header.offsetHeight + 'px');
   setHeaderH(); requestAnimationFrame(setHeaderH);
-  app.querySelector('#cancel').onclick = () => { clearDraft(); goBack(); };
+  app.querySelector('#cancel').onclick = () => { clearDraft(); goBack(existing ? '#/r/' + r.id : '#/'); };
 
   const formData = () => {
     const f = new FormData(form);
@@ -988,14 +1016,14 @@ function viewEdit(id, folderId) {
     if (!r.title) return;
     await dbPut(r); await refresh();
     clearDraft();
-    location.replace('#/r/' + r.id);
+    goUpTo('#/r/' + r.id);   // back to the recipe she was editing (not a second copy of it)
   };
 }
 
 /* ---------- Backup screen ---------- */
 function viewSettings() {
   app.innerHTML = `
-    <header class="top"><a class="back" href="#/">→ חזרה</a><h1 class="small">גיבוי</h1><span style="width:40px"></span></header>
+    <header class="top"><button class="back" id="back">→ חזרה</button><h1 class="small">גיבוי</h1><span style="width:40px"></span></header>
     <section class="panel">
       <p>המתכונים שמורים בתוך המכשיר הזה. כדאי לשמור גיבוי מדי פעם, למשל לשלוח אותו לעצמך בוואטסאפ או במייל.</p>
       <p class="muted">${recipes.length} מתכונים · ${cats.length} תיקיות</p>
@@ -1004,6 +1032,7 @@ function viewSettings() {
       <p class="muted" id="msg"></p>
     </section>`;
   const msg = app.querySelector('#msg');
+  app.querySelector('#back').onclick = () => goBack('#/');
   app.querySelector('#exp').onclick = async () => { if (await doBackup()) msg.textContent = 'הגיבוי נשמר ✔️'; };
   app.querySelector('#imp').onchange = async e => {
     const file = e.target.files[0];

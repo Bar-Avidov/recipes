@@ -184,7 +184,8 @@ function htmlToText(html, marks = false) {
       if (t === 'BR') { out += '\n'; continue; }
       const block = ['DIV', 'H3', 'LI', 'UL', 'OL'].includes(t);
       if (block && out && !out.endsWith('\n')) out += '\n';
-      if (t === 'LI') out += '• ';
+      if (t === 'LI') out += n.parentElement && n.parentElement.tagName === 'OL'
+        ? `${[...n.parentElement.children].indexOf(n) + 1}. ` : '• ';
       const star = marks && (t === 'B' || t === 'H3') && n.textContent.trim();
       if (star) out += (out && !/\s$/.test(out) ? ' ' : '') + '*';   // WhatsApp needs a space before *bold*
       walk(n);
@@ -810,7 +811,8 @@ function viewEdit(id, folderId) {
           <button type="button" data-cmd="underline" title="קו תחתון"><u>U</u></button>
           <button type="button" data-cmd="italic" title="נטוי"><i>I</i></button>
           <button type="button" data-cmd="heading" title="כותרת">כותרת</button>
-          <button type="button" data-cmd="insertUnorderedList" title="רשימה">• רשימה</button>
+          <button type="button" data-cmd="insertUnorderedList" title="רשימה עם נקודות">• נקודות</button>
+          <button type="button" data-cmd="insertOrderedList" title="רשימה ממוספרת">1. מספרים</button>
           <button type="button" data-cmd="clear" title="ביטול עיצוב">ביטול עיצוב</button>
         </div>
         <div class="editor" id="editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="הכנס מתכון">${sanitizeHtml(r.html)}</div>

@@ -872,7 +872,7 @@ function viewEdit(id, folderId) {
       </div>
       <div id="photoTools"></div>
       <label class="field">שם המתכון
-        <input type="text" name="title" required value="${esc(r.title)}" placeholder="למשל: עוגת שמרים של סבתא"></label>
+        <input type="text" name="title" required value="${esc(r.title)}"></label>
       <label class="field">תיקייה
         <select name="catId"></select></label>
       <div class="field">
@@ -894,9 +894,9 @@ function viewEdit(id, folderId) {
         <div class="editor" id="editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="הכנס מתכון">${sanitizeHtml(r.html)}</div>
       </div>
       <label class="field">קישור <span class="help">לא חובה · אתר, אינסטגרם, יוטיוב…</span>
-        <input type="text" name="link" inputmode="url" autocomplete="off" autocapitalize="off" dir="ltr" value="${esc(r.link || '')}" placeholder="https://www.instagram.com/…"></label>
+        <input type="text" name="link" inputmode="url" autocomplete="off" autocapitalize="off" dir="ltr" value="${esc(r.link || '')}"></label>
       <label class="field">הערות <span class="help">לא חובה</span>
-        <textarea name="notes" rows="3" placeholder="בפעם הבאה פחות סוכר…">${esc(r.notes)}</textarea></label>
+        <textarea name="notes" rows="3">${esc(r.notes)}</textarea></label>
     </form>`;
   const form = app.querySelector('#f');
   const editor = app.querySelector('#editor');

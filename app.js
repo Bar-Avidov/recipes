@@ -296,6 +296,7 @@ function route() {
   window.scrollTo(0, 0);
   document.onpaste = null;
   document.onselectionchange = null;
+  document.body.classList.remove('text-editing');
   keepAwake(page === 'r');
   if (page === 'r') return viewRecipe(id);
   if (page === 'edit') return viewEdit(id);
@@ -642,7 +643,7 @@ function viewRecipe(id) {
       <h1>${esc(r.title)}</h1>
       ${catById(r.catId) ? `<span class="tag">${emojiOf(r.catId)} ${esc(catPath(r.catId))}</span>` : ''}
       ${link ? `<a class="btn link-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(link))}</a>` : ''}
-      ${htmlToText(r.html).trim() ? `<h2>מצרכים ואופן הכנה</h2><div class="body-text rich">${sanitizeHtml(r.html)}</div>` : ''}
+      ${htmlToText(r.html).trim() ? `<div class="body-text rich">${sanitizeHtml(r.html)}</div>` : ''}
       ${r.notes ? `<h2>הערות</h2><p class="notes">${esc(r.notes)}</p>` : ''}
       <div class="actions">
         <button class="btn danger" id="del">🗑 מחיקת המתכון</button>
@@ -711,6 +712,14 @@ async function resizeImage(file, max = 1200) {
 function setupEditor(editor, toolbar) {
   try { document.execCommand('styleWithCSS', false, false); } catch {}   // use <b>/<u> tags, not inline styles
   const markEmpty = () => editor.classList.toggle('is-empty', !editor.textContent.trim() && !editor.querySelector('li'));
+
+  // While she's writing in the recipe text, the bar sits at the bottom of the screen (just above the keyboard):
+  // Android's own copy / paste / search menu appears above the selected text, so up there it would cover the bar.
+  const dock = on => { toolbar.classList.toggle('docked', on); document.body.classList.toggle('text-editing', on); };
+  editor.addEventListener('focus', () => dock(true));
+  editor.addEventListener('blur', () => setTimeout(() => {
+    if (document.activeElement !== editor) { dock(false); toolbar.querySelectorAll('.tb-pop').forEach(p => p.hidden = true); }
+  }, 150));
   markEmpty();
   editor.addEventListener('input', markEmpty);
 

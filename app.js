@@ -1001,19 +1001,34 @@ function viewEdit(id, folderId) {
 }
 
 /* ---------- Backup screen ---------- */
+// "Last backup: 26.12.2026, 14:30 (today)" + how many recipes changed since
+function backupStatus() {
+  const last = getNum('lastBackup');
+  if (!last) return '⚠️ עוד לא נשמר גיבוי במכשיר הזה';
+  const d = new Date(last), midnight = t => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(Date.now()) - midnight(last)) / DAY);
+  const ago = days <= 0 ? 'היום' : days === 1 ? 'אתמול' : `לפני ${days} ימים`;
+  const when = `${d.toLocaleDateString('he-IL')}, ${d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}`;
+  const n = recipes.filter(r => (r.updated || r.created || 0) > last).length;
+  const since = !n ? '✔️ כל המתכונים נמצאים בגיבוי'
+    : n === 1 ? '⚠️ מתכון אחד נוסף או השתנה מאז' : `⚠️ ${n} מתכונים נוספו או השתנו מאז`;
+  return `<b>גיבוי אחרון:</b> ${when} (${ago})<br>${since}`;
+}
+
 function viewSettings() {
   app.innerHTML = `
     <header class="top"><button class="back" id="back">→ חזרה</button><h1 class="small">גיבוי</h1><span style="width:40px"></span></header>
     <section class="panel">
       <p>המתכונים שמורים בתוך המכשיר הזה. כדאי לשמור גיבוי מדי פעם, למשל לשלוח אותו לעצמך בוואטסאפ או במייל.</p>
       <p class="muted">${recipes.length} מתכונים · ${cats.length} תיקיות</p>
+      <p id="lastBackup">${backupStatus()}</p>
       <button class="btn wide" id="exp">💾 שמירת גיבוי</button>
       <label class="btn wide secondary">📂 שחזור מגיבוי<input type="file" accept=".json,application/json" id="imp" hidden></label>
       <p class="muted" id="msg"></p>
     </section>`;
   const msg = app.querySelector('#msg');
   app.querySelector('#back').onclick = () => goBack('#/');
-  app.querySelector('#exp').onclick = async () => { if (await doBackup()) msg.textContent = 'הגיבוי נשמר ✔️'; };
+  app.querySelector('#exp').onclick = async () => { if (await doBackup()) { msg.textContent = 'הגיבוי נשמר ✔️'; app.querySelector('#lastBackup').innerHTML = backupStatus(); } };
   app.querySelector('#imp').onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;
@@ -1030,7 +1045,15 @@ function viewSettings() {
       let n = 0;
       for (const r of list) if (r && r.id && r.title) { await dbPut(r); n++; }
       await refresh(); await migrateRecipes();
-      msg.textContent = `שוחזרו ${n} מתכונים ✔️`;
+      // After a data wipe the app starts with its default folders; drop the empty ones that the backup also has,
+      // otherwise she sees empty folders on top and her recipes in same-named folders below.
+      const fromBackup = new Set((j.categories || []).map(c => c && c.id).filter(Boolean));
+      if (fromBackup.size) {
+        cats = cats.filter(c => fromBackup.has(c.id) || childrenOf(c.id).length || recipes.some(r => r.catId === c.id)
+          || !cats.some(b => fromBackup.has(b.id) && b.name === c.name && (b.parent || null) === (c.parent || null)));
+        await saveCats();
+      }
+      msg.textContent = `שוחזרו ${n} מתכונים ✔️ הם בתוך התיקיות בדף הבית`;
     } catch { msg.textContent = 'הקובץ הזה לא נראה כמו גיבוי של המתכונים.'; }
     e.target.value = '';
   };

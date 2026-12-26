@@ -123,7 +123,19 @@ body.text-editing #app { padding-bottom: 200px; }
 .tb-pop { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 2px 2px; }
 .tb-pop[hidden] { display: none; }
 .toolbar .swatch { min-width: 0; width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--sw); border: 3px solid var(--card); box-shadow: 0 0 0 1px var(--line); }
-.toolbar [data-size] font { line-height: 1; }
+.toolbar button[data-pt] { min-width: 48px; }
+.toolbar [data-pt] font { line-height: 1; }
+/* Text sizes: 14 = normal text, the others in proportion to it */
+font[data-pt="11"] { font-size: calc(11rem / 14); }
+font[data-pt="12"] { font-size: calc(12rem / 14); }
+font[data-pt="13"] { font-size: calc(13rem / 14); }
+font[data-pt="14"] { font-size: calc(14rem / 14); }
+font[data-pt="15"] { font-size: calc(15rem / 14); }
+font[data-pt="16"] { font-size: calc(16rem / 14); }
+font[data-pt="17"] { font-size: calc(17rem / 14); }
+font[data-pt="18"] { font-size: calc(18rem / 14); }
+font[data-pt="20"] { font-size: calc(20rem / 14); }
+font[data-pt="24"] { font-size: calc(24rem / 14); }
 .editor {
   position: relative; min-height: 320px; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
   background: var(--card); font-weight: 400; line-height: 1.7; outline: none; white-space: pre-wrap; overflow-wrap: anywhere;
@@ -252,6 +264,21 @@ body.text-editing #app { padding-bottom: 200px; }
 }
 .pin-item.on { border-color: var(--accent); background: var(--soft); font-weight: 600; }
 .f-tools button:disabled { opacity: .25; cursor: default; }
+
+/* Crop a picture */
+.crop-dlg { border: 0; border-radius: 20px; padding: 16px; width: fit-content; max-width: 96vw; max-height: 96vh; background: var(--card); text-align: center; }
+.crop-dlg::backdrop { background: rgba(40, 30, 20, .6); }
+.crop-dlg h3 { margin: 0; }
+.crop-dlg p { margin: 4px 0 12px; }
+.crop-stage { position: relative; display: inline-block; overflow: hidden; direction: ltr; line-height: 0; user-select: none; touch-action: none; }
+.crop-stage img { display: block; width: auto; height: auto; max-width: calc(96vw - 32px); max-height: 62vh; -webkit-user-drag: none; pointer-events: none; }
+.crop-frame { position: absolute; box-sizing: border-box; border: 2px solid #fff; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55); cursor: move; touch-action: none; }
+.crop-h { position: absolute; width: 44px; height: 44px; max-width: 30%; max-height: 30%; box-sizing: border-box; border: 0 solid var(--accent); touch-action: none; }
+.crop-h.tl { top: -2px; left: -2px; border-width: 6px 0 0 6px; cursor: nwse-resize; }
+.crop-h.tr { top: -2px; right: -2px; border-width: 6px 6px 0 0; cursor: nesw-resize; }
+.crop-h.bl { bottom: -2px; left: -2px; border-width: 0 0 6px 6px; cursor: nesw-resize; }
+.crop-h.br { bottom: -2px; right: -2px; border-width: 0 6px 6px 0; cursor: nwse-resize; }
+.crop-btns { display: flex; gap: 10px; justify-content: center; margin-top: 14px; }
 
 /* Emoji picker */
 .emoji-dlg { border: 0; border-radius: 20px; padding: 0; width: min(92vw, 460px); max-width: none; background: var(--card); }

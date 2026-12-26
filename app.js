@@ -162,9 +162,12 @@ const RICH_TAGS = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', BR: 'br', DIV:
 // Text colours and sizes she can choose (the only ones kept when saving)
 const TEXT_COLORS = [['#2d2a26', 'שחור'], ['#c0392b', 'אדום'], ['#d35400', 'כתום'], ['#b7950b', 'חרדל'],
   ['#27ae60', 'ירוק'], ['#2a6fb0', 'כחול'], ['#8e44ad', 'סגול'], ['#8b5a2b', 'חום'], ['#7a6f64', 'אפור']];
-const TEXT_SIZES = [['2', 'קטן'], ['3', 'רגיל'], ['5', 'גדול'], ['6', 'גדול מאוד']];
+// Sizes like in Word; 14 is the normal text. Stored as <font data-pt="16">, drawn by the font[data-pt] rules in style.css
+const TEXT_SIZES = ['11', '12', '13', '14', '15', '16', '17', '18', '20', '24'];
+const NORMAL_SIZE = 14;
 const COLOR_SET = new Set(TEXT_COLORS.map(c => c[0]).filter(c => c !== '#2d2a26'));
-const SIZE_SET = new Set(['2', '5', '6']);
+const PT_SET = new Set(TEXT_SIZES);
+const SIZE_SET = new Set(['2', '5', '6']);   // small / large / very large, from recipes written before the numbers
 function rgbToHex(c) {
   const m = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(c || '');
   return m ? '#' + m.slice(1).map(v => (+v).toString(16).padStart(2, '0')).join('') : (c || '').toLowerCase();
@@ -181,9 +184,10 @@ function sanitizeHtml(html) {
       if (n.nodeType !== 1 || RICH_DROP.has(n.tagName)) continue;
       if (n.tagName === 'FONT') {   // colour / size from the toolbar
         const el = document.createElement('font');
-        const color = rgbToHex(n.getAttribute('color')), size = n.getAttribute('size');
+        const color = rgbToHex(n.getAttribute('color')), size = n.getAttribute('size'), pt = n.getAttribute('data-pt');
         if (COLOR_SET.has(color)) el.setAttribute('color', color);
-        if (SIZE_SET.has(size)) el.setAttribute('size', size);
+        if (PT_SET.has(pt)) el.setAttribute('data-pt', pt);
+        else if (SIZE_SET.has(size)) el.setAttribute('size', size);
         if (el.attributes.length) { parent.appendChild(el); walk(n, el); } else walk(n, parent);
         continue;
       }
@@ -753,6 +757,72 @@ async function resizeImage(file, max = 1200) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/* ---------- Crop a picture ----------
+   Shows the whole picture with a frame to move and resize. The frame keeps the 16:9 shape of the recipe page,
+   so what's inside it is exactly what the recipe will show. Resolves to the new picture, or null if cancelled. */
+const CROP_RATIO = 16 / 9;
+function cropImage(src) {
+  return new Promise((resolve, reject) => {
+    const url = typeof src === 'string' ? src : URL.createObjectURL(src);
+    const d = document.createElement('dialog');
+    d.className = 'crop-dlg';
+    d.innerHTML = `<h3>✂️ חיתוך התמונה</h3>
+      <p class="muted">גררי את המסגרת למקום הרצוי. משיכה בפינות משנה את הגודל.</p>
+      <div class="crop-stage"><img alt="" draggable="false">
+        <div class="crop-frame">${['tl', 'tr', 'bl', 'br'].map(c => `<i class="crop-h ${c}" data-corner="${c}"></i>`).join('')}</div></div>
+      <div class="crop-btns"><button type="button" class="btn" data-ok>✔️ חיתוך</button>
+        <button type="button" class="btn secondary" data-cancel>ביטול</button></div>`;
+    const img = d.querySelector('img'), frame = d.querySelector('.crop-frame');
+    const finish = () => { if (d.open) d.close(); d.remove(); if (url !== src) URL.revokeObjectURL(url); };
+    const cancel = () => { finish(); resolve(null); };
+    d.oncancel = e => { e.preventDefault(); cancel(); };
+    d.querySelector('[data-cancel]').onclick = cancel;
+    img.onerror = () => { finish(); reject(new Error('image')); };
+    img.onload = () => {
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      const maxW = Math.min(iw, ih * CROP_RATIO), minW = maxW * 0.2;
+      let w = maxW, x = (iw - w) / 2, y = (ih - w / CROP_RATIO) / 2;   // in the picture's own pixels
+      const between = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+      const draw = () => Object.assign(frame.style, { left: x / iw * 100 + '%', top: y / ih * 100 + '%',
+        width: w / iw * 100 + '%', height: w / CROP_RATIO / ih * 100 + '%' });
+      draw();
+      let drag = null;
+      frame.onpointerdown = e => {
+        if (drag) return;   // a second finger
+        drag = { id: e.pointerId, cx: e.clientX, cy: e.clientY, x, y, w, corner: e.target.dataset.corner };
+        frame.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      };
+      frame.onpointermove = e => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const k = iw / img.clientWidth, dx = (e.clientX - drag.cx) * k, dy = (e.clientY - drag.cy) * k;
+        if (!drag.corner) {
+          x = between(drag.x + dx, 0, iw - w); y = between(drag.y + dy, 0, ih - w / CROP_RATIO);
+        } else {   // the opposite corner stays in place
+          const left = drag.corner[1] === 'l', top = drag.corner[0] === 't';
+          const right = drag.x + drag.w, bottom = drag.y + drag.w / CROP_RATIO;
+          const gx = left ? -dx : dx, gy = (top ? -dy : dy) * CROP_RATIO;
+          const room = Math.min(left ? right : iw - drag.x, (top ? bottom : ih - drag.y) * CROP_RATIO);
+          w = between(drag.w + (Math.abs(gx) > Math.abs(gy) ? gx : gy), minW, room);
+          x = left ? right - w : drag.x; y = top ? bottom - w / CROP_RATIO : drag.y;
+        }
+        draw();
+      };
+      frame.onpointerup = frame.onpointercancel = e => { if (drag && e.pointerId === drag.id) drag = null; };
+      d.querySelector('[data-ok]').onclick = () => {
+        const c = document.createElement('canvas');
+        c.width = Math.round(Math.min(1200, w)); c.height = Math.round(c.width / CROP_RATIO);
+        c.getContext('2d').drawImage(img, x, y, w, w / CROP_RATIO, 0, 0, c.width, c.height);
+        const out = c.toDataURL('image/jpeg', 0.85);
+        finish(); resolve(out);
+      };
+      document.body.appendChild(d);
+      d.showModal();
+    };
+    img.src = url;
+  });
+}
+
 /* ---------- Recipe text editor: bold / underline / italic / heading / list ---------- */
 function setupEditor(editor, toolbar) {
   try { document.execCommand('styleWithCSS', false, false); } catch {}   // use <b>/<u> tags, not inline styles
@@ -768,6 +838,35 @@ function setupEditor(editor, toolbar) {
   markEmpty();
   editor.addEventListener('input', markEmpty);
 
+  // The browser's own size command only knows 1–7. So we mark the text with 7 (never used otherwise) and swap the mark
+  // for the chosen number. With no text selected, the mark only appears once she types — hence also on every input.
+  let chosenPt = null, caretAt = null;
+  const applySize = () => {
+    if (!chosenPt) return;
+    for (const f of editor.querySelectorAll('font[size="7"]')) {
+      f.removeAttribute('size');
+      f.setAttribute('data-pt', chosenPt);
+      f.querySelectorAll('font').forEach(x => { x.removeAttribute('size'); x.removeAttribute('data-pt'); });  // the new size wins
+    }
+  };
+  editor.addEventListener('input', applySize);
+  // The size at the cursor / at the start of the selected text
+  const currentSize = () => {
+    if (!saved) return NORMAL_SIZE;
+    const { startContainer: node, startOffset: at, collapsed } = saved;
+    if (collapsed && caretAt && caretAt.node === node && caretAt.at === at) return +chosenPt;
+    let el = node;
+    if (!collapsed) {
+      const w = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      for (let t; (t = w.nextNode());) {
+        if (saved.intersectsNode(t) && !(t === node && at === t.length)) { el = t; break; }
+      }
+    }
+    if (el.nodeType !== 1) el = el.parentElement;
+    const px = e => parseFloat(getComputedStyle(e).fontSize);
+    return el ? Math.round(px(el) / px(document.documentElement) * NORMAL_SIZE) : NORMAL_SIZE;
+  };
+
   // Remember the selection, because tapping a toolbar button takes the focus away from the text
   let saved = null;
   const refreshButtons = () => {
@@ -780,6 +879,9 @@ function setupEditor(editor, toolbar) {
       } catch {}
       b.classList.toggle('on', on);
     }
+    const size = currentSize();
+    toolbar.querySelector('[data-pop="size"]').textContent = `🔠 גודל ${size}`;
+    toolbar.querySelectorAll('button[data-pt]').forEach(b => b.classList.toggle('on', +b.dataset.pt === size));
   };
   document.onselectionchange = () => {
     const s = getSelection();
@@ -795,15 +897,21 @@ function setupEditor(editor, toolbar) {
       closePops(pop); pop.hidden = !pop.hidden;
       return;
     }
-    const b = e.target.closest('button[data-cmd], button[data-color], button[data-size]');
+    const b = e.target.closest('button[data-cmd], button[data-color], button[data-pt]');
     if (!b) return;
     editor.focus();
     if (saved) { const s = getSelection(); s.removeAllRanges(); s.addRange(saved); }
-    if (b.dataset.color || b.dataset.size) {
+    if (b.dataset.color || b.dataset.pt) {
       if (b.dataset.color) document.execCommand('foreColor', false, b.dataset.color);
-      else document.execCommand('fontSize', false, b.dataset.size);
+      else {
+        chosenPt = b.dataset.pt;
+        const sel = getSelection();
+        caretAt = sel.isCollapsed ? { node: sel.anchorNode, at: sel.anchorOffset } : null;
+        document.execCommand('fontSize', false, '7');
+      }
       closePops();
       editor.dispatchEvent(new Event('input', { bubbles: true }));
+      refreshButtons();
       return;
     }
     const cmd = b.dataset.cmd;
@@ -904,12 +1012,12 @@ function viewEdit(id, folderId) {
           <button type="button" data-cmd="insertUnorderedList" title="רשימה עם נקודות">• נקודות</button>
           <button type="button" data-cmd="insertOrderedList" title="רשימה ממוספרת">1. מספרים</button>
           <button type="button" data-pop="color" title="צבע טקסט">🎨 צבע</button>
-          <button type="button" data-pop="size" title="גודל טקסט">🔠 גודל</button>
+          <button type="button" data-pop="size" title="גודל טקסט">🔠 גודל 14</button>
           <button type="button" data-cmd="clear" title="ביטול עיצוב">ביטול עיצוב</button>
           <div class="tb-pop" data-popfor="color" hidden>${TEXT_COLORS.map(([c, name]) =>
             `<button type="button" class="swatch" data-color="${c}" title="${name}" aria-label="${name}" style="--sw:${c}"></button>`).join('')}</div>
-          <div class="tb-pop" data-popfor="size" hidden>${TEXT_SIZES.map(([sz, name]) =>
-            `<button type="button" data-size="${sz}"><font size="${sz}">${name}</font></button>`).join('')}</div>
+          <div class="tb-pop" data-popfor="size" hidden>${TEXT_SIZES.map(pt =>
+            `<button type="button" data-pt="${pt}"><font data-pt="${pt}">${pt}</font></button>`).join('')}</div>
         </div>
         <div class="editor" id="editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="הכנס מתכון">${sanitizeHtml(r.html)}</div>
       </div>
@@ -946,10 +1054,21 @@ function viewEdit(id, folderId) {
   const pickFrom = input => { keepDraft(); input.click(); };
   app.querySelector('#fromGallery').onclick = () => pickFrom(fileInput);
   app.querySelector('#fromCamera').onclick = () => pickFrom(cameraInput);
+  let original = null;   // the full picture, while this page is open: cropping again starts from it
   async function useImage(blob) {
     box.innerHTML = '<span>טוען תמונה…</span>';
-    try { image = await resizeImage(blob); pos = '50% 50%'; adjusting = false; keepDraft(); } catch { alert('לא הצלחתי לפתוח את התמונה'); }
+    try { image = await resizeImage(blob); original = blob; pos = '50% 50%'; adjusting = false; keepDraft(); } catch { alert('לא הצלחתי לפתוח את התמונה'); }
     drawPhoto();
+  }
+  async function crop() {
+    let out;
+    try { out = await cropImage(original || image); }
+    catch {   // the original file is gone (e.g. a temporary camera file)
+      original = null;
+      try { out = await cropImage(image); } catch { alert('לא הצלחתי לפתוח את התמונה'); return; }
+    }
+    if (!out) return;
+    image = out; pos = '50% 50%'; adjusting = false; keepDraft(); drawPhoto();
   }
   function drawPhoto() {
     box.classList.toggle('has-img', !!image);
@@ -959,13 +1078,15 @@ function viewEdit(id, folderId) {
         (adjusting ? '<div class="adjust-hint">✋ גררי את התמונה עד שרואים את מה שצריך</div>' : '')
       : '<span>📷 הוספת תמונה</span>';
     tools.innerHTML = image ? `
+      <button type="button" class="btn secondary" id="crop">✂️ חיתוך</button>
       <button type="button" class="btn ${adjusting ? '' : 'secondary'}" id="adjust">${adjusting ? '✔️ סיום כיוון' : '✋ כיוון התמונה'}</button>
       <button type="button" class="btn secondary" id="replace">🔄 החלפת תמונה</button>
       <button type="button" class="link" id="rmPhoto">הסרת התמונה</button>` : '';
     if (!image) return;
+    tools.querySelector('#crop').onclick = crop;
     tools.querySelector('#adjust').onclick = () => { adjusting = !adjusting; drawPhoto(); };
     tools.querySelector('#replace').onclick = () => pickFrom(fileInput);
-    tools.querySelector('#rmPhoto').onclick = () => { image = ''; adjusting = false; keepDraft(); drawPhoto(); };
+    tools.querySelector('#rmPhoto').onclick = () => { image = ''; original = null; adjusting = false; keepDraft(); drawPhoto(); };
   }
   box.onclick = () => { if (!image) pickFrom(fileInput); };
 

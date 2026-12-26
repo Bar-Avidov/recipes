@@ -17,8 +17,26 @@ function openDB() {
 const store = (mode, name = 'recipes') => db.transaction(name, mode).objectStore(name);
 const asPromise = req => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
 const dbAll = () => asPromise(store('readonly').getAll());
-const dbPut = rec => asPromise(store('readwrite').put(rec));
-const dbDelete = id => asPromise(store('readwrite').delete(id));
+/* Every change is saved together with a "dirty" mark, in one transaction, so the cloud backup (cloud.js)
+   always knows what still has to be uploaded — also after a restart or a day without internet.
+   rec.mod = when the recipe was last changed; when two copies differ, the newer one wins. */
+const modOf = r => r.mod || r.updated || r.created || 0;
+function writeMarked(fn) {
+  return new Promise((res, rej) => {
+    const tx = db.transaction(['recipes', 'meta'], 'readwrite');
+    fn(tx.objectStore('recipes'), tx.objectStore('meta'));
+    tx.oncomplete = () => { res(); cloudChanged(); };
+    tx.onerror = tx.onabort = () => rej(tx.error);
+  });
+}
+const cloudChanged = () => { if (typeof Cloud !== 'undefined') Cloud.changed(); };
+const writeRec = (rec, op) => writeMarked((R, M) => { R.put(rec); M.put({ op, mod: modOf(rec) }, 'dirty:' + rec.id); });
+const dbPut = rec => { rec.mod = Math.max(Date.now(), modOf(rec) + 1); return writeRec(rec, 'put'); };
+const dbKeepDate = rec => writeRec(rec, 'restore');   // from a backup file / old version: keeps its original date
+const dbDelete = id => {
+  const rec = recipes.find(r => r.id === id);
+  return writeMarked((R, M) => { R.delete(id); M.put({ op: 'del', mod: Math.max(Date.now(), rec ? modOf(rec) + 1 : 0), rec: rec || null }, 'dirty:' + id); });
+};
 const metaGet = key => asPromise(store('readonly', 'meta').get(key));
 const metaPut = (key, val) => asPromise(store('readwrite', 'meta').put(val, key));
 
@@ -75,12 +93,20 @@ function depthFirst(pid = null, depth = 0, out = []) {
 }
 
 async function loadCats() {
-  const stored = (await metaGet('categories')) || DEFAULT_CATS;
+  const saved = await metaGet('categories'), stored = saved || DEFAULT_CATS;
+  const mod = await metaGet('catsMod');
   // older versions stored {name, emoji} without ids
   cats = stored.map(c => ({ id: c.id || uid(), name: c.name, emoji: c.emoji || '📁', parent: c.parent || null, pinned: !!c.pinned }));
-  await saveCats();
+  await storeCats(mod !== undefined ? mod : saved ? Date.now() : 0);   // 0 = the untouched default folders
 }
-const saveCats = () => metaPut('categories', cats);
+const storeCats = mod => new Promise((res, rej) => {
+  const tx = db.transaction('meta', 'readwrite'), M = tx.objectStore('meta');
+  M.put(cats, 'categories'); M.put(mod, 'catsMod');
+  tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error);
+});
+const saveCats = (mod = Date.now()) => writeMarked((R, M) => {
+  M.put(cats, 'categories'); M.put(mod, 'catsMod'); M.put({ op: 'put', mod }, 'dirty:~folders');
+});
 
 // Bring recipes saved by older versions of the app up to date.
 async function migrateRecipes() {
@@ -118,7 +144,7 @@ async function migrateRecipes() {
       delete r.notes; delete r.link;
       changed = true;
     }
-    if (changed) await dbPut(r);
+    if (changed) await dbKeepDate(r);
   }
   if (catsChanged) await saveCats();
 }
@@ -336,6 +362,7 @@ function needsBackup() {
   if (Date.now() < getNum('remindAfter')) return false;
   const latestChange = Math.max(...recipes.map(r => r.updated || r.created || 0));
   if (latestChange <= last) return false;
+  if (typeof Cloud !== 'undefined' && Cloud.healthy()) return !!last && Date.now() - last > 30 * DAY;
   return last ? Date.now() - last > 7 * DAY : recipes.length >= 3;
 }
 function backupReminder() {
@@ -384,6 +411,7 @@ function viewHome() {
       <span class="top-tools">
         <button class="chip ${treeEdit ? 'on' : ''}" id="editToggle">${treeEdit ? '✔️ סיום' : '✏️ עריכת תיקיות'}</button>
         <a class="icon-btn" href="#/settings" aria-label="גיבוי">⚙️</a></span></header>
+    <div id="cloudHome"></div>
     ${draftNote()}
     ${backupReminder()}
     <div class="search"><input id="q" type="search" placeholder="חיפוש לפי שם או מצרך…" value="${esc(ui.q)}"></div>
@@ -407,6 +435,7 @@ function viewHome() {
   }
   renderTree(app.querySelector('#treeWrap'));
   showSearchOrTree();
+  if (typeof Cloud !== 'undefined') Cloud.paintHome();
 }
 
 /* A recipe she started and didn't save (e.g. the tablet closed the app while she was in Google) */
@@ -1004,7 +1033,8 @@ function viewEdit(id, folderId) {
 // "Last backup: 26.12.2026, 14:30 (today)" + how many recipes changed since
 function backupStatus() {
   const last = getNum('lastBackup');
-  if (!last) return '⚠️ עוד לא נשמר גיבוי במכשיר הזה';
+  if (!last) return typeof Cloud !== 'undefined' && Cloud.healthy()
+    ? 'עוד לא נשמר קובץ גיבוי. לא חובה, כי המתכונים מגובים בענן' : '⚠️ עוד לא נשמר גיבוי במכשיר הזה';
   const d = new Date(last), midnight = t => new Date(t).setHours(0, 0, 0, 0);
   const days = Math.round((midnight(Date.now()) - midnight(last)) / DAY);
   const ago = days <= 0 ? 'היום' : days === 1 ? 'אתמול' : `לפני ${days} ימים`;
@@ -1025,7 +1055,15 @@ function viewSettings() {
       <button class="btn wide" id="exp">💾 שמירת גיבוי</button>
       <label class="btn wide secondary">📂 שחזור מגיבוי<input type="file" accept=".json,application/json" id="imp" hidden></label>
       <p class="muted" id="msg"></p>
+    </section>
+    <section class="panel" id="cloudPanel" hidden>
+      <p id="cloudInfo"></p>
+      <button class="btn wide" id="cloudIn">התחברות עם Google</button>
+      <button class="btn wide secondary" id="cloudDeleted">🗑 מתכונים שנמחקו</button>
+      <div id="deletedList"></div>
+      <button class="later" id="cloudOut">התנתקות</button>
     </section>`;
+  if (typeof Cloud !== 'undefined') Cloud.paintSettings();
   const msg = app.querySelector('#msg');
   app.querySelector('#back').onclick = () => goBack('#/');
   app.querySelector('#exp').onclick = async () => { if (await doBackup()) { msg.textContent = 'הגיבוי נשמר ✔️'; app.querySelector('#lastBackup').innerHTML = backupStatus(); } };
@@ -1036,14 +1074,20 @@ function viewSettings() {
       const j = JSON.parse(await file.text());
       const list = Array.isArray(j) ? j : j.recipes;
       if (!Array.isArray(list)) throw new Error('bad');
+      // folders keep the backup's date too, unless she changed folders here since
+      const catsDate = Math.max((await metaGet('catsMod')) || 0, Date.parse(j.exported) || 1);
       if (Array.isArray(j.categories)) {
         for (const c of j.categories) if (c && c.name && !(c.id && catById(c.id))) {
           cats.push({ id: c.id || uid(), name: c.name, emoji: c.emoji || '📁', parent: c.parent || null, pinned: !!c.pinned });
         }
-        await saveCats();
+        await saveCats(catsDate);
       }
-      let n = 0;
-      for (const r of list) if (r && r.id && r.title) { await dbPut(r); n++; }
+      let n = 0, kept = 0;
+      for (const r of list) if (r && r.id && r.title) {
+        const mine = recipes.find(x => x.id === r.id);
+        if (mine && modOf(mine) > modOf(r)) { kept++; continue; }
+        await dbKeepDate(r); n++;
+      }
       await refresh(); await migrateRecipes();
       // After a data wipe the app starts with its default folders; drop the empty ones that the backup also has,
       // otherwise she sees empty folders on top and her recipes in same-named folders below.
@@ -1051,9 +1095,9 @@ function viewSettings() {
       if (fromBackup.size) {
         cats = cats.filter(c => fromBackup.has(c.id) || childrenOf(c.id).length || recipes.some(r => r.catId === c.id)
           || !cats.some(b => fromBackup.has(b.id) && b.name === c.name && (b.parent || null) === (c.parent || null)));
-        await saveCats();
+        await saveCats(catsDate);
       }
-      msg.textContent = `שוחזרו ${n} מתכונים ✔️ הם בתוך התיקיות בדף הבית`;
+      msg.textContent = `שוחזרו ${n} מתכונים ✔️ הם בתוך התיקיות בדף הבית` + (kept ? `. ${kept} נשארו כמו שהם, כי הגרסה בטאבלט חדשה יותר` : '');
     } catch { msg.textContent = 'הקובץ הזה לא נראה כמו גיבוי של המתכונים.'; }
     e.target.value = '';
   };
@@ -1084,7 +1128,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.addEventListener('pagehide', rememberPlace);
 
 /* ---------- Start ---------- */
-(async () => {
+const appReady = (async () => {
   db = await openDB();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   await loadCats();

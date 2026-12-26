@@ -233,6 +233,15 @@ body.text-editing #app { padding-bottom: 200px; }
 .toast span { flex: 1; }
 .toast button { background: none; border: 0; color: #ffcf9e; font-weight: 700; cursor: pointer; font-size: .95rem; }
 
+/* Cloud backup */
+.cloud-ok { color: var(--muted); font-size: .85rem; padding: 2px 2px 6px; }
+#cloudHome:empty { display: none; }
+.deleted-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.deleted-row span { flex: 1; }
+.deleted-row .btn { flex: none; padding: 8px 14px; }
+#cloudOut { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 14px 0 0; }
+#cloudPanel [hidden] { display: none; }
+
 /* Folder picker (move a folder) */
 .pin-list { display: flex; flex-direction: column; gap: 4px; max-height: 55vh; overflow-y: auto; margin-bottom: 10px; }
 .pin-item {

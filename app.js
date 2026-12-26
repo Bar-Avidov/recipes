@@ -356,13 +356,15 @@ function route() {
 const DAY = 864e5;
 const getNum = k => { try { return Number(localStorage.getItem(k)) || 0; } catch { return 0; } };
 const setNum = (k, v) => { try { localStorage.setItem(k, String(v)); } catch {} };
+// While the app is starting, cloud.js isn't loaded yet: go by the last successful cloud backup
+const cloudHealthy = () => (typeof Cloud !== 'undefined' ? Cloud.healthy() : Date.now() - getNum('lastCloud') < 7 * DAY);
 function needsBackup() {
   if (!recipes.length) return false;
   const last = getNum('lastBackup');
   if (Date.now() < getNum('remindAfter')) return false;
   const latestChange = Math.max(...recipes.map(r => r.updated || r.created || 0));
   if (latestChange <= last) return false;
-  if (typeof Cloud !== 'undefined' && Cloud.healthy()) return !!last && Date.now() - last > 30 * DAY;
+  if (cloudHealthy()) return false;   // the cloud does it for her
   return last ? Date.now() - last > 7 * DAY : recipes.length >= 3;
 }
 function backupReminder() {
@@ -1033,7 +1035,7 @@ function viewEdit(id, folderId) {
 // "Last backup: 26.12.2026, 14:30 (today)" + how many recipes changed since
 function backupStatus() {
   const last = getNum('lastBackup');
-  if (!last) return typeof Cloud !== 'undefined' && Cloud.healthy()
+  if (!last) return cloudHealthy()
     ? 'עוד לא נשמר קובץ גיבוי. לא חובה, כי המתכונים מגובים בענן' : '⚠️ עוד לא נשמר גיבוי במכשיר הזה';
   const d = new Date(last), midnight = t => new Date(t).setHours(0, 0, 0, 0);
   const days = Math.round((midnight(Date.now()) - midnight(last)) / DAY);
@@ -1042,27 +1044,29 @@ function backupStatus() {
   const n = recipes.filter(r => (r.updated || r.created || 0) > last).length;
   const since = !n ? '✔️ כל המתכונים נמצאים בגיבוי'
     : n === 1 ? '⚠️ מתכון אחד נוסף או השתנה מאז' : `⚠️ ${n} מתכונים נוספו או השתנו מאז`;
-  return `<b>גיבוי אחרון:</b> ${when} (${ago})<br>${since}`;
+  return `<b>קובץ גיבוי אחרון:</b> ${when} (${ago})<br>${since}`;
 }
 
 function viewSettings() {
+  const cloudOK = cloudHealthy();   // no cloud backup → the file buttons are shown right away
   app.innerHTML = `
     <header class="top"><button class="back" id="back">→ חזרה</button><h1 class="small">גיבוי</h1><span style="width:40px"></span></header>
-    <section class="panel">
-      <p>המתכונים שמורים בתוך המכשיר הזה. כדאי לשמור גיבוי מדי פעם, למשל לשלוח אותו לעצמך בוואטסאפ או במייל.</p>
-      <p class="muted">${recipes.length} מתכונים · ${cats.length} תיקיות</p>
-      <p id="lastBackup">${backupStatus()}</p>
-      <button class="btn wide" id="exp">💾 שמירת גיבוי</button>
-      <label class="btn wide secondary">📂 שחזור מגיבוי<input type="file" accept=".json,application/json" id="imp" hidden></label>
-      <p class="muted" id="msg"></p>
-    </section>
     <section class="panel" id="cloudPanel" hidden>
       <p id="cloudInfo"></p>
+      <p class="muted">${recipes.length} מתכונים · ${cats.length} תיקיות</p>
       <button class="btn wide" id="cloudIn">התחברות עם Google</button>
       <button class="btn wide secondary" id="cloudDeleted">🗑 מתכונים שנמחקו</button>
       <div id="deletedList"></div>
-      <button class="later" id="cloudOut">התנתקות</button>
-    </section>`;
+    </section>
+    <details class="panel more" id="more" ${cloudOK ? '' : 'open'}>
+      <summary>אפשרויות נוספות</summary>
+      <p class="muted">אפשר לשמור גם עותק בקובץ, ולשלוח אותו למייל או ל-Google Drive.</p>
+      <p id="lastBackup">${backupStatus()}</p>
+      <button class="btn wide secondary" id="exp">💾 שמירת גיבוי לקובץ</button>
+      <label class="btn wide secondary">📂 שחזור מקובץ גיבוי<input type="file" accept=".json,application/json" id="imp" hidden></label>
+      <p class="muted" id="msg"></p>
+      <button class="later" id="cloudOut" hidden>התנתקות מהענן</button>
+    </details>`;
   if (typeof Cloud !== 'undefined') Cloud.paintSettings();
   const msg = app.querySelector('#msg');
   app.querySelector('#back').onclick = () => goBack('#/');

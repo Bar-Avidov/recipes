@@ -240,7 +240,9 @@ body.text-editing #app { padding-bottom: 200px; }
 .deleted-row span { flex: 1; }
 .deleted-row .btn { flex: none; padding: 8px 14px; }
 #cloudOut { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 14px 0 0; }
-#cloudPanel [hidden] { display: none; }
+#cloudPanel [hidden], #cloudOut[hidden] { display: none; }
+.more summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.more[open] summary { margin-bottom: 10px; }
 
 /* Folder picker (move a folder) */
 .pin-list { display: flex; flex-direction: column; gap: 4px; max-height: 55vh; overflow-y: auto; margin-bottom: 10px; }

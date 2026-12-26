@@ -214,11 +214,13 @@ const Cloud = (() => {
     if (!pending && (state === 'ok' || getNum('lastCloud'))) return { text: '☁️ הכול מגובה' };
     return { text: '☁️ מגבה…' };
   }
-  const healthy = () => !!user && state !== 'denied' && state !== 'error' && Date.now() - getNum('lastCloud') < 7 * DAY;
+  // (until we know whether she is signed in, go by the last successful backup)
+  const healthy = () => (!known || !!user) && state !== 'denied' && state !== 'error' && Date.now() - getNum('lastCloud') < 7 * DAY;
 
   async function paint() {
     try { pending = (await dirtyAll()).length; } catch {}
     paintHome(); paintSettings();
+    if (healthy()) document.querySelector('#remind')?.remove();
   }
   function paintHome() {
     const el = document.querySelector('#cloudHome'), s = status();
@@ -237,7 +239,7 @@ const Cloud = (() => {
     const last = getNum('lastCloud');
     el.querySelector('#cloudInfo').innerHTML = `<b>גיבוי אוטומטי לענן</b><br>${s.text}` +
       (user ? `<br><span class="muted">${esc(user.email || '')}${last ? ' · גיבוי אחרון: ' + new Date(last).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }) : ''}</span>` : '');
-    const inBtn = el.querySelector('#cloudIn'), outBtn = el.querySelector('#cloudOut'), delBtn = el.querySelector('#cloudDeleted');
+    const inBtn = el.querySelector('#cloudIn'), outBtn = document.querySelector('#cloudOut'), delBtn = el.querySelector('#cloudDeleted');
     inBtn.hidden = !!user; outBtn.hidden = !user; delBtn.hidden = !user || state === 'denied';
     inBtn.onclick = signIn;
     outBtn.onclick = () => { if (confirm('להתנתק? המתכונים יישארו בטאבלט, אבל לא יגובו לענן.')) SDK.signOut(auth); };

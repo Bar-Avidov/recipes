@@ -856,7 +856,7 @@ async function imageFromClipboard() {
   }
   return null;
 }
-const PASTE_HELP = 'לא מצאתי תמונה להדביק.\n\nבגוגל: לחיצה ארוכה על התמונה ← "העתקת תמונה", ואז לחזור לכאן וללחוץ "הדבקת תמונה".\n\nאם זה לא עובד: לבחור "הורדת תמונה", ואז כאן "הוספת תמונה" ולבחור אותה מההורדות.';
+const PASTE_HELP = 'לא מצאתי תמונה להדביק.\n\nבגוגל: לחיצה ארוכה על התמונה ← "העתקת תמונה", ואז לחזור לכאן וללחוץ "הדבקת תמונה".\n\nאם זה לא עובד: לבחור "הורדת תמונה", ואז כאן "בחירה מהגלריה" ולבחור אותה מההורדות.';
 
 function viewEdit(id, folderId) {
   const existing = id ? recipes.find(x => x.id === id) : null;
@@ -883,7 +883,10 @@ function viewEdit(id, folderId) {
     <form class="form" id="f">
       <div class="photo" id="photoBox"></div>
       <input type="file" accept="image/*" id="photoFile" hidden>
+      <input type="file" accept="image/*" capture="environment" id="cameraFile" hidden>
       <div class="photo-actions">
+        <button type="button" class="btn secondary" id="fromGallery">🖼️ בחירה מהגלריה</button>
+        <button type="button" class="btn secondary" id="fromCamera">📷 צילום תמונה</button>
         <button type="button" class="btn secondary" id="gSearch">🔍 חיפוש תמונה בגוגל</button>
         <button type="button" class="btn secondary" id="pasteImg">📋 הדבקת תמונה</button>
       </div>
@@ -937,7 +940,12 @@ function viewEdit(id, folderId) {
 
   const box = app.querySelector('#photoBox'), tools = app.querySelector('#photoTools');
   const fileInput = app.querySelector('#photoFile');
-  fileInput.onchange = e => { const file = e.target.files[0]; if (file) useImage(file); e.target.value = ''; };
+  const cameraInput = app.querySelector('#cameraFile');
+  fileInput.onchange = cameraInput.onchange = e => { const file = e.target.files[0]; if (file) useImage(file); e.target.value = ''; };
+  // Save the draft first: Android sometimes closes the app while the camera or gallery is open
+  const pickFrom = input => { keepDraft(); input.click(); };
+  app.querySelector('#fromGallery').onclick = () => pickFrom(fileInput);
+  app.querySelector('#fromCamera').onclick = () => pickFrom(cameraInput);
   async function useImage(blob) {
     box.innerHTML = '<span>טוען תמונה…</span>';
     try { image = await resizeImage(blob); pos = '50% 50%'; adjusting = false; keepDraft(); } catch { alert('לא הצלחתי לפתוח את התמונה'); }
@@ -956,10 +964,10 @@ function viewEdit(id, folderId) {
       <button type="button" class="link" id="rmPhoto">הסרת התמונה</button>` : '';
     if (!image) return;
     tools.querySelector('#adjust').onclick = () => { adjusting = !adjusting; drawPhoto(); };
-    tools.querySelector('#replace').onclick = () => fileInput.click();
+    tools.querySelector('#replace').onclick = () => pickFrom(fileInput);
     tools.querySelector('#rmPhoto').onclick = () => { image = ''; adjusting = false; keepDraft(); drawPhoto(); };
   }
-  box.onclick = () => { if (!image) fileInput.click(); };
+  box.onclick = () => { if (!image) pickFrom(fileInput); };
 
   // Drag the photo inside its frame to choose which part shows (only in "adjust" mode, so the page still scrolls normally)
   let drag = null;

@@ -172,7 +172,7 @@ body.text-editing #app { padding-bottom: 200px; }
 #photoTools .btn { flex: none; padding: 10px 14px; font-size: .9rem; }
 #photoTools .link { margin-top: 0; }
 #photoTools:empty { display: none; }
-.photo-actions { display: flex; gap: 10px; margin-top: -6px; }
+.photo-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: -6px; }
 .photo-actions .btn { padding: 12px 8px; font-size: .9rem; }
 .restored { background: var(--soft); border-radius: 12px; padding: 10px 14px; margin: 4px 0 0; font-size: .9rem; }
 .link { background: none; border: 0; color: var(--danger); align-self: flex-start; padding: 0; cursor: pointer; font-size: .9rem; margin-top: -10px; }

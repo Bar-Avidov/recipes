@@ -108,6 +108,27 @@ const saveCats = (mod = Date.now()) => writeMarked((R, M) => {
   M.put(cats, 'categories'); M.put(mod, 'catsMod'); M.put({ op: 'put', mod }, 'dirty:~folders');
 });
 
+/* ---------- Meals: recipes she plans to cook together, as a list to tick off ----------
+   meal = { id, name, items: [{ id: recipe id, title, done }], mod }   newest first
+   A deleted meal stays in the list with deleted: true, so the cloud copy knows about it. */
+let meals = [];
+const liveMeals = () => meals.filter(m => !m.deleted);
+const mealById = id => liveMeals().find(m => m.id === id);
+// Meals from the tablet, the cloud or a backup file → one fixed, safe shape
+const cleanMeals = list => (Array.isArray(list) ? list : []).filter(m => m && /^[\w-]+$/.test(m.id || '')).map(m => ({
+  id: m.id, name: String(m.name || 'ארוחה'), mod: Number(m.mod) || 0, deleted: !!m.deleted,
+  items: (Array.isArray(m.items) ? m.items : []).filter(i => i && /^[\w-]+$/.test(i.id || '')).map(i => ({ id: i.id, title: String(i.title || ''), done: !!i.done })),
+}));
+// Joins two lists; for a meal that is in both, the newer copy wins
+function mergeMeals(a, b) {
+  const out = new Map(a.map(m => [m.id, m]));
+  for (const m of b) if (!out.has(m.id) || m.mod > out.get(m.id).mod) out.set(m.id, m);
+  return [...out.values()].sort((x, y) => (x.id < y.id ? 1 : -1));   // ids start with the time they were made
+}
+const storeMeals = () => metaPut('meals', meals);
+const saveMeals = () => writeMarked((R, M) => { M.put(meals, 'meals'); M.put({ op: 'put', mod: Date.now() }, 'dirty:~meals'); });
+const touchMeal = m => { m.mod = Math.max(Date.now(), m.mod + 1); return saveMeals(); };
+
 // Bring recipes saved by older versions of the app up to date.
 async function migrateRecipes() {
   let catsChanged = false;
@@ -352,6 +373,8 @@ function route() {
   if (page === 'r') return viewRecipe(id);
   if (page === 'edit') return viewEdit(id);
   if (page === 'new') return viewEdit(null, id);
+  if (page === 'meals') return viewMeals();
+  if (page === 'meal') return viewMeal(id);
   if (page === 'settings') return viewSettings();
   return viewHome();
 }
@@ -377,7 +400,7 @@ function backupReminder() {
     <button class="btn" id="remindNow">לגבות עכשיו</button><button class="later" id="remindLater">אחר כך</button></div>`;
 }
 async function doBackup() {
-  const data = JSON.stringify({ app: 'mom-recipes', version: 3, exported: new Date().toISOString(), categories: cats, recipes });
+  const data = JSON.stringify({ app: 'mom-recipes', version: 3, exported: new Date().toISOString(), categories: cats, recipes, meals });
   const name = `recipes-backup-${new Date().toISOString().slice(0, 10)}.json`;
   const file = new File([data], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -421,6 +444,7 @@ function viewHome() {
     ${draftNote()}
     ${backupReminder()}
     <div class="search"><input id="q" type="search" placeholder="חיפוש לפי שם או מצרך…" value="${esc(ui.q)}"></div>
+    <a class="meals-link" href="#/meals"><span class="f-emoji">🍽️</span><span class="f-name">תכנון ארוחות</span><span class="f-arrow"></span></a>
     <div id="results" class="grid"></div>
     <div id="treeWrap"></div>
     <a class="fab" href="#/new">＋ מתכון חדש</a>`;
@@ -713,6 +737,153 @@ function viewRecipe(id) {
     await dbDelete(r.id); await refresh();
     goUpTo('#/');
   };
+}
+
+/* ---------- Meal planning ---------- */
+const mealProgress = m => {
+  const n = m.items.length, done = m.items.filter(i => i.done).length;
+  return { n, done, all: n > 0 && done === n, text: !n ? 'עוד לא נבחרו מתכונים' : done === n ? '🎉 הכול מוכן!' : `${done} מתוך ${n} מוכנים` };
+};
+const progressBar = p => `<span class="meal-bar"><i style="width:${p.n ? p.done / p.n * 100 : 0}%"></i></span>`;
+function askMealName(current = '') {
+  const name = (prompt('איך לקרוא לארוחה?\nלמשל: ארוחת שישי', current) || '').trim();
+  return name || null;
+}
+
+function viewMeals() {
+  const list = liveMeals();
+  app.innerHTML = `
+    <header class="top"><button class="back" id="back">→ חזרה</button><h1 class="small">🍽️ תכנון ארוחות</h1><span style="width:40px"></span></header>
+    <div class="meal-list">
+      ${list.map(m => { const p = mealProgress(m); return `
+        <a class="meal-card" href="#/meal/${m.id}"><b>${esc(m.name)}</b><span class="muted">${p.text}</span>${progressBar(p)}</a>`; }).join('')}
+      ${list.length ? '' : '<div class="empty"><div class="big">🍽️</div><p>כאן אפשר לתכנן ארוחה:<br>בוחרים מתכונים, ומסמנים ✔️ על כל מה שכבר מוכן.</p></div>'}
+    </div>
+    <button class="btn wide" id="newMeal">＋ ארוחה חדשה</button>`;
+  app.querySelector('#back').onclick = () => goBack('#/');
+  app.querySelector('#newMeal').onclick = async () => {
+    const name = askMealName();
+    if (!name) return;
+    const m = { id: uid(), name, mod: 0, deleted: false, items: [] };
+    meals.unshift(m);
+    await touchMeal(m);
+    go('#/meal/' + m.id);
+    if (recipes.length) chooseRecipes(m.id);
+  };
+}
+
+function viewMeal(id) {
+  const m = mealById(id);
+  if (!m) { go('#/meals', true); return; }
+  const p = mealProgress(m);
+  app.innerHTML = `
+    <header class="top"><button class="back" id="back">→ חזרה</button>
+      <h1 class="small">${esc(m.name)}</h1>
+      <button class="chip" id="rename">✏️ שינוי שם</button></header>
+    <div class="meal-top ${p.all ? 'all' : ''}"><span>${p.text}</span>${progressBar(p)}</div>
+    <div class="meal-items">
+      ${m.items.map(i => {
+        const r = recipes.find(x => x.id === i.id), title = esc(r ? r.title : i.title);
+        const pic = r && r.image ? `<img src="${r.image}" alt="" loading="lazy" ${posStyle(r)}>` : `<span class="f-doc">${r ? emojiOf(r.catId) : '📄'}</span>`;
+        return `<div class="meal-item ${i.done ? 'done' : ''}">
+          <button type="button" class="tick" data-tick="${i.id}" role="checkbox" aria-checked="${i.done}" aria-label="מוכן: ${title}">${i.done ? '✓' : ''}</button>
+          ${r ? `<a class="meal-name" href="#/r/${r.id}">${pic}<span>${title}</span></a>`
+            : `<span class="meal-name">${pic}<span>${title} <span class="muted">(המתכון נמחק)</span></span></span>`}
+          <button type="button" class="meal-x" data-x="${i.id}" aria-label="להוציא מהארוחה: ${title}">✕</button></div>`;
+      }).join('')}
+    </div>
+    <button class="btn wide" id="choose">＋ בחירת מתכונים</button>
+    ${p.done ? '<button class="btn wide secondary" id="untick">↺ ניקוי כל הסימונים</button>' : ''}
+    <button class="link meal-del" id="delMeal">🗑 מחיקת הארוחה</button>`;
+  const redraw = () => { const y = window.scrollY; viewMeal(id); window.scrollTo(0, y); };
+  app.querySelector('#back').onclick = () => goBack('#/meals');
+  app.querySelector('#rename').onclick = async () => {
+    const name = askMealName(m.name);
+    if (name) { m.name = name; await touchMeal(m); redraw(); }
+  };
+  app.querySelector('.meal-items').onclick = async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const now = mealById(id);   // the list may have been refreshed from the cloud
+    if (!now) return;
+    if (b.dataset.tick) { const i = now.items.find(x => x.id === b.dataset.tick); if (i) i.done = !i.done; }
+    else now.items = now.items.filter(x => x.id !== b.dataset.x);
+    redraw();
+    await touchMeal(now);
+  };
+  app.querySelector('#choose').onclick = () => chooseRecipes(id);
+  const untick = app.querySelector('#untick');
+  if (untick) untick.onclick = async () => { m.items.forEach(i => { i.done = false; }); redraw(); await touchMeal(m); };
+  app.querySelector('#delMeal').onclick = async () => {
+    if (!confirm(`למחוק את הארוחה "${m.name}"?\nהמתכונים עצמם לא יימחקו.`)) return;
+    m.deleted = true;
+    await touchMeal(m);
+    goUpTo('#/meals');
+  };
+}
+
+/* The window for choosing which recipes are in the meal: by folder, or by search */
+function chooseRecipes(mealId) {
+  const start = mealById(mealId);
+  if (!start) return;
+  if (!recipes.length) { alert('עוד אין מתכונים לבחור מהם.'); return; }
+  const chosen = new Set(start.items.map(i => i.id));
+  const d = document.createElement('dialog');
+  d.className = 'emoji-dlg choose-dlg';
+  d.innerHTML = `<div class="emoji-inner"><h3>מה מכינים?</h3>
+    <div class="search"><input type="search" placeholder="חיפוש מתכון…"></div>
+    <div class="choose-list"></div>
+    <div class="crop-btns"><button type="button" class="btn" data-ok></button><button type="button" class="btn secondary" data-cancel>ביטול</button></div></div>`;
+  const box = d.querySelector('.choose-list'), search = d.querySelector('input'), ok = d.querySelector('[data-ok]');
+  const row = r => `<label class="choose-row"><input type="checkbox" value="${r.id}" ${chosen.has(r.id) ? 'checked' : ''}>
+    ${r.image ? `<img src="${r.image}" alt="" loading="lazy" ${posStyle(r)}>` : `<span class="f-doc">${emojiOf(r.catId)}</span>`}<span>${esc(r.title)}</span></label>`;
+  const groups = [...depthFirst().map(({ c }) => ({ name: `${c.emoji} ${esc(catPath(c.id))}`, recs: recipes.filter(r => r.catId === c.id) })),
+    { name: `📂 ${NO_CAT}`, recs: recipes.filter(inNoFolder) }].filter(g => g.recs.length);
+  const open = new Set(groups.filter(g => groups.length === 1 || g.recs.some(r => chosen.has(r.id))));
+  const count = () => {
+    const n = recipes.filter(r => chosen.has(r.id)).length;
+    ok.textContent = `✔️ אישור (${n})`;
+    box.querySelectorAll('[data-g]').forEach(el => {
+      const k = groups[el.dataset.g].recs.filter(r => chosen.has(r.id)).length;
+      el.querySelector('.f-count').textContent = k ? `✓ ${k}` : groups[el.dataset.g].recs.length;
+      el.querySelector('.f-count').classList.toggle('some', !!k);
+    });
+  };
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    if (q) {
+      const list = recipes.filter(r => r.title.toLowerCase().includes(q));
+      box.innerHTML = list.map(row).join('') || '<p class="muted center">לא נמצאו מתכונים.</p>';
+    } else {
+      box.innerHTML = groups.map((g, i) => `<details class="folder" data-g="${i}" ${open.has(g) ? 'open' : ''}>
+        <summary><span class="f-arrow"></span><span class="f-name">${g.name}</span><span class="f-count"></span></summary>
+        <div class="choose-body">${g.recs.map(row).join('')}</div></details>`).join('');
+      box.querySelectorAll('details').forEach(el => el.addEventListener('toggle', () => { open[el.open ? 'add' : 'delete'](groups[el.dataset.g]); }));
+    }
+    count();
+  };
+  search.oninput = draw;
+  box.onchange = e => { chosen[e.target.checked ? 'add' : 'delete'](e.target.value); count(); };
+  const close = () => { window.removeEventListener('hashchange', left); d.close(); d.remove(); };
+  const left = () => { if (curHash() !== '#/meal/' + mealId) close(); };   // she went to another screen
+  window.addEventListener('hashchange', left);
+  d.oncancel = e => { e.preventDefault(); close(); };
+  d.querySelector('[data-cancel]').onclick = close;
+  ok.onclick = async () => {
+    const m = mealById(mealId);
+    close();
+    if (!m) return;
+    const has = new Set(m.items.map(i => i.id));
+    // what was already there keeps its place and its tick; new ones go to the end
+    m.items = m.items.filter(i => chosen.has(i.id)).concat(
+      groups.flatMap(g => g.recs).filter(r => chosen.has(r.id) && !has.has(r.id)).map(r => ({ id: r.id, title: r.title, done: false })));
+    await touchMeal(m);
+    if (curHash() === '#/meal/' + mealId) viewMeal(mealId);
+  };
+  draw();
+  document.body.appendChild(d);
+  d.showModal();
+  search.blur();   // don't open the keyboard right away
 }
 
 /* ---------- Share a recipe (WhatsApp, email…) through the tablet's own share menu ---------- */
@@ -1215,6 +1386,7 @@ function viewSettings() {
         }
         await saveCats(catsDate);
       }
+      if (Array.isArray(j.meals)) { meals = mergeMeals(meals, cleanMeals(j.meals)); await saveMeals(); }
       let n = 0, kept = 0;
       for (const r of list) if (r && r.id && r.title) {
         const mine = recipes.find(x => x.id === r.id);
@@ -1265,6 +1437,7 @@ const appReady = (async () => {
   db = await openDB();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   await loadCats();
+  meals = cleanMeals(await metaGet('meals'));
   await refresh();
   await migrateRecipes();
   const place = restorePlace();

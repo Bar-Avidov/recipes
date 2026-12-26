@@ -2,7 +2,7 @@
 /* ---------- Automatic cloud backup (Firebase) ----------
    The tablet stays the main copy: everything works without internet and without signing in.
    Every change is marked "dirty" in the same step that saves it (see writeRec in app.js), and uploaded here.
-   Cloud:  users/{her id}/recipes/{recipe id}   and   users/{her id}/meta/folders
+   Cloud:  users/{her id}/recipes/{recipe id}   and   users/{her id}/meta/folders , meta/meals
    A recipe deleted in the app is only marked as deleted in the cloud, so it can be brought back.
    The config below is public by design; access is decided by the Firestore rules, not by hiding it. */
 const Cloud = (() => {
@@ -30,6 +30,7 @@ const Cloud = (() => {
   const recCol = () => SDK.collection(fs, 'users', user.uid, 'recipes');
   const recDoc = id => SDK.doc(fs, 'users', user.uid, 'recipes', id);
   const foldersDoc = () => SDK.doc(fs, 'users', user.uid, 'meta', 'folders');
+  const mealsDoc = () => SDK.doc(fs, 'users', user.uid, 'meta', 'meals');
 
   function fromCloud(id, d) {
     const { st, deleted, ...rec } = d;
@@ -91,7 +92,7 @@ const Cloud = (() => {
 
   async function push() {
     let failed = null;
-    for (const m of (await dirtyAll()).filter(m => m.id !== '~folders')) {
+    for (const m of (await dirtyAll()).filter(m => m.id[0] !== '~')) {
       try {
         let rec = m.op === 'del' ? m.rec : await asPromise(store('readonly').get(m.id));
         if (rec) {
@@ -138,6 +139,23 @@ const Cloud = (() => {
     return changed;
   }
 
+  /* Planned meals: one small document with the whole list; for each meal the newer copy wins */
+  async function syncMeals() {
+    const mark = await metaGet('dirty:~meals');
+    const snap = await SDK.getDoc(mealsDoc());
+    const remote = snap.exists() ? cleanMeals(snap.data().list) : [];
+    const same = (a, b) => JSON.stringify(cleanMeals(a)) === JSON.stringify(cleanMeals(b));
+    const merged = mergeMeals(meals, remote), changed = !same(merged, mergeMeals(meals, []));
+    if (changed) { meals = merged; await storeMeals(); }
+    if (!same(merged, remote)) await SDK.setDoc(mealsDoc(), { list: cleanMeals(merged), st: SDK.serverTimestamp() });
+    // done — unless she changed something while it was uploading
+    const tx = db.transaction('meta', 'readwrite'), M = tx.objectStore('meta'), done = txDone(tx);
+    const now = await asPromise(M.get('dirty:~meals'));
+    if (now && mark && now.mod === mark.mod) M.delete('dirty:~meals');
+    await done;
+    return changed;
+  }
+
   // First time with this account on this tablet: everything already here must be uploaded too
   async function link() {
     if ((await metaGet('cloudUid')) === user.uid) return;
@@ -156,7 +174,8 @@ const Cloud = (() => {
     if (changed.length) await refresh();
     await push();
     const foldersChanged = await syncFolders();
-    if (changed.length || foldersChanged) redrawPage(changed);
+    const mealsChanged = await syncMeals();
+    if (changed.length || foldersChanged || mealsChanged) redrawPage(changed);
   }
   function sync() {
     clearTimeout(timer);
@@ -188,6 +207,7 @@ const Cloud = (() => {
     const wrap = document.querySelector('#treeWrap');
     if (wrap && !document.querySelector('.drag-ghost')) { renderTree(wrap); showSearchOrTree(); }
     else if (page === 'r' && ids.includes(id)) { const y = scrollY; viewRecipe(id); scrollTo(0, y); }
+    else if ((page === 'meals' || page === 'meal') && !document.querySelector('dialog[open]')) { const y = scrollY; page === 'meal' ? viewMeal(id) : viewMeals(); scrollTo(0, y); }
     // the add / edit screen is never touched while she is typing
   }
 

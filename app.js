@@ -175,6 +175,15 @@ const posOf = r => (/^\d{1,3}(\.\d)?% \d{1,3}(\.\d)?%$/.test(r.imagePos || '') ?
 const posStyle = r => `style="object-position:${posOf(r)}"`;
 const clamp = v => Math.min(100, Math.max(0, v));
 
+/* Link to a video. Takes whatever she pasted (YouTube's "share" may add words around the address)
+   and returns a clean http(s) address, or '' if there is none. Nothing but http(s) is ever opened. */
+function videoUrl(text) {
+  const t = String(text || '').trim();
+  const m = /https?:\/\/[^\s<>"']+/i.exec(t) || /^(?:[\w-]+\.)+[a-z]{2,}(?:[\/?#][^\s<>"']*)?$/i.exec(t);
+  if (!m) return '';
+  try { return new URL(/^https?:/i.test(m[0]) ? m[0] : 'https://' + m[0]).href; } catch { return ''; }
+}
+
 /* ---------- Formatted recipe text ----------
    Stored as a small, safe subset of HTML: bold, italic, underline, headings, lists, line breaks.
    Anything else (colours, fonts, links, scripts…) is stripped — also from text pasted from Word / ChatGPT. */
@@ -720,6 +729,7 @@ function viewRecipe(id) {
     <article class="recipe">
       <h1>${esc(r.title)}</h1>
       ${catById(r.catId) ? `<span class="tag">${emojiOf(r.catId)} ${esc(catPath(r.catId))}</span>` : ''}
+      ${videoUrl(r.video) ? `<a class="btn video-btn" href="${esc(videoUrl(r.video))}" target="_blank" rel="noopener noreferrer">▶️ צפייה בסרטון</a>` : ''}
       ${htmlToText(r.html).trim() ? `<div class="body-text rich">${sanitizeHtml(r.html)}</div>` : ''}
       <div class="actions">
         <button class="btn danger" id="del">🗑 מחיקת המתכון</button>
@@ -891,6 +901,7 @@ function recipeText(r) {
   const parts = [`🍽️ ${r.title}`];
   const body = htmlToText(r.html, true);
   if (body) parts.push(body);
+  if (videoUrl(r.video)) parts.push('🎬 סרטון: ' + videoUrl(r.video));
   return parts.join('\n\n');
 }
 async function shareRecipe(r) {
@@ -1174,6 +1185,9 @@ function viewEdit(id, folderId) {
         <input type="text" name="title" required value="${esc(r.title)}"></label>
       <label class="field">תיקייה
         <select name="catId"></select></label>
+      <div class="field"><label for="video">🎬 קישור לסרטון <span class="help">(לא חובה)</span></label>
+        <div class="video-row"><input type="text" inputmode="url" id="video" name="video" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(r.video)}">
+          <button type="button" class="btn secondary" id="pasteVideo">📋 הדבקה</button></div></div>
       <div class="field">
         <div class="toolbar" id="toolbar">
           <button type="button" data-cmd="bold" title="מודגש"><b>B</b></button>
@@ -1204,7 +1218,7 @@ function viewEdit(id, folderId) {
 
   const formData = () => {
     const f = new FormData(form);
-    return { title: f.get('title'), catId: f.get('catId') === '__new__' ? '' : f.get('catId'), html: sanitizeHtml(editor.innerHTML), image, imagePos: pos };
+    return { title: f.get('title'), catId: f.get('catId') === '__new__' ? '' : f.get('catId'), html: sanitizeHtml(editor.innerHTML), video: f.get('video').trim(), image, imagePos: pos };
   };
   const keepDraft = () => saveDraft({ id: r.id, isNew: !existing, data: formData() });
   form.addEventListener('input', keepDraft);
@@ -1304,6 +1318,15 @@ function viewEdit(id, folderId) {
     if (file) { e.preventDefault(); useImage(file); }
   };
 
+  app.querySelector('#pasteVideo').onclick = async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch {}
+    const url = videoUrl(text);
+    if (!url) { alert('לא מצאתי קישור להדביק.\n\nביוטיוב: "שיתוף" ← "העתקת קישור", ואז לחזור לכאן וללחוץ "הדבקה".'); return; }
+    form.video.value = url;
+    keepDraft();
+  };
+
   const sel = app.querySelector('select[name=catId]');
   function fillSelect(selected) {
     sel.innerHTML = `<option value="">— בלי תיקייה —</option>` +
@@ -1322,8 +1345,9 @@ function viewEdit(id, folderId) {
 
   form.onsubmit = async e => {
     e.preventDefault();
-    const d = formData();
-    Object.assign(r, { title: d.title.trim(), catId: d.catId, html: d.html, image, imagePos: image ? pos : '', updated: Date.now() });
+    const d = formData(), video = videoUrl(d.video);
+    if (d.video && !video) { alert('הקישור לסרטון לא נראה תקין.\nאפשר להעתיק אותו שוב, או למחוק את מה שכתוב שם.'); form.video.focus(); return; }
+    Object.assign(r, { title: d.title.trim(), catId: d.catId, html: d.html, video, image, imagePos: image ? pos : '', updated: Date.now() });
     if (!r.title) return;
     await dbPut(r); await refresh();
     clearDraft();
